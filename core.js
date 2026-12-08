@@ -183,11 +183,13 @@ const isAuth = e => e && (e.status === 401 || e.code === "PGRST301" || /JWT|not 
 
 /* ---------- shop math (recomputed whenever records change) ---------- */
 let derived = null;
-const DEFAULT_SETTINGS = {shopName: "The Pickle Jar", minMargin: 15, receiptFooter: "Thank you! Serve something fresh.", categories: ["Paddles", "Balls", "Bags", "Accessories", "Apparel"]};
+const DEFAULT_CATEGORIES = ["Paddles", "Pre-loved", "Balls", "Bags", "Accessories", "Apparel", "Shoes", "Caps", "Bottles", "Collectibles"];
+const DEFAULT_SETTINGS = {shopName: "The Pickle Jar", minMargin: 15, receiptFooter: "Thank you! Serve something fresh.", categories: DEFAULT_CATEGORIES};
 
 function derive() {
   if (derived) return derived;
   const settings = {...DEFAULT_SETTINGS, ...(get(SETTINGS_ID)?.data || {})};
+  settings.categories = [...new Set([...(settings.categories || []), ...DEFAULT_CATEGORIES])];
   const products = list("product").map(r => ({id: r.id, ...r.data})).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   const P = new Map(products.map(p => [p.id, p]));
   const stock = new Map(); // "pid|variant" -> qty
@@ -234,11 +236,34 @@ function derive() {
 
   const expenses = list("expense").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
 
-  let units = 0, valueCost = 0, valueRetail = 0;
-  for (const p of products) { const q = stockOf(p.id); if (q > 0) { units += q; valueCost += q * (+p.cost || 0); valueRetail += q * (+p.price || 0); } }
+  // consignment: the shop holds other people's items; "cost" on those products is what the owner gets per piece sold
+  const payouts = list("payout").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const K = new Map();
+  const cons = name => { const k = custKey(name) || "(no name)"; if (!K.has(k)) K.set(k, {key: k, name: String(name || "No name").trim(), products: [], onHand: 0, sold: 0, sales: 0, earned: 0, paid: 0, payouts: [], lines: []}); return K.get(k); };
+  for (const p of products) if (p.consign) { const c = cons(p.consignor); c.products.push(p); c.onHand += Math.max(0, stockOf(p.id)); }
+  for (const s of sales) for (const it of s.items || []) {
+    const p = P.get(it.pid); if (!p || !p.consign) continue; const c = cons(p.consignor);
+    c.sold += +it.qty; c.sales = r2(c.sales + it.qty * it.price); c.earned = r2(c.earned + it.qty * (+it.cost || 0));
+    c.lines.push({date: s.date, no: s.no, name: it.name, v: it.v, qty: +it.qty, price: +it.price, owe: r2(it.qty * (+it.cost || 0)), sale: s.id});
+  }
+  for (const po of payouts) { const c = cons(po.consignor); c.payouts.push(po); c.paid = r2(c.paid + (+po.amount || 0)); }
+  for (const c of K.values()) { c.due = r2(c.earned - c.paid); c.lines.sort((a, b) => (b.date || "").localeCompare(a.date || "")); }
+  const consignors = [...K.values()].sort((a, b) => b.due - a.due || a.name.localeCompare(b.name));
+
+  // pre-orders: customer orders with a deposit, waiting for the item to arrive
+  const preorders = list("preorder").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const openPre = preorders.filter(p => p.status === "open" || p.status === "arrived");
+
+  let units = 0, valueCost = 0, valueRetail = 0, cUnits = 0, cRetail = 0, fUnits = 0, fCost = 0;
+  for (const p of products) { const q = stockOf(p.id); if (q > 0) {
+    if (p.consign) { cUnits += q; cRetail += q * (+p.price || 0); continue; }
+    if (p.freebie) { fUnits += q; fCost += q * (+p.cost || 0); continue; }
+    units += q; valueCost += q * (+p.cost || 0); valueRetail += q * (+p.price || 0); } }
 
   derived = {settings, products, P, stockOf, moves, purchases, adjusts, sales, allSales, payments, customers, saleLeft, expenses,
-    utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail)}};
+    payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
+    preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
+    utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
   return derived;
 }
 
@@ -249,7 +274,9 @@ function report(from, to) {
   for (const s of d.sales) if (inR(s.date)) {
     r.count++; r.sales += +s.total || 0; r.cogs += +s.cogs || 0; r.freebies += +s.freebieCost || 0; r.discounts += +s.disc || 0;
     r.credit += Math.max(0, (s.total || 0) - (s.paid || 0));
-    if (s.paid > 0) { const m = s.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + +s.paid; }
+    const dep = Math.min(+s.deposit || 0, +s.paid || 0), now = (+s.paid || 0) - dep;
+    if (now > 0) { const m = s.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + now; }
+    if (dep > 0) { const m = s.depMethod || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + dep; }
     for (const it of s.items || []) {
       r.units += +it.qty;
       const k = it.pid; const e = r.byProduct.get(k) || {pid: it.pid, name: it.name, qty: 0, sales: 0, profit: 0};
