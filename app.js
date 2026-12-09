@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -554,7 +554,8 @@ function productSheet(pid) {
   const mv = (D.moves.get(p.id) || []).slice(0, 40);
   openSheet(pname(p), `
     <div class="row" style="align-items:flex-start;gap:14px">
-      <span class="thumb" style="width:84px;height:84px;border-radius:16px;font-size:26px">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p.brand || p.name))}</span>
+      ${own ? `<label class="thumb" style="width:84px;height:84px;border-radius:16px;font-size:12px;cursor:pointer;flex-direction:column;gap:2px;flex:none" aria-label="${p.photo ? "Change photo" : "Take a photo"}">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : `${ic("camera")}<span>Add photo</span>`}<input type="file" accept="image/*" capture="environment" id="ps-cam" hidden></label>`
+        : `<span class="thumb" style="width:84px;height:84px;border-radius:16px;font-size:26px">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p.brand || p.name))}</span>`}
       <div class="grow">${p.freebie ? `<span class="badge">Freebie item</span> ` : p.consign ? `<span class="badge low">Consignment · ${esc(p.consignor || "")}</span> ` : ""}<div class="muted" style="font-size:13px">${esc([p.brand, p.category, p.sku].filter(Boolean).join(" · "))}</div>
         <div class="num" style="font-size:24px;font-weight:600;margin-top:4px">${peso(p.price)}</div>
         ${own ? `<div class="note">${p.consign ? "Owner gets" : "Cost"} ${peso(p.cost || 0)} · <span class="${m < D.settings.minMargin ? "warn" : "gold"}">${m.toFixed(1)}% margin</span> · ${peso((p.price || 0) - (p.cost || 0))} per sale</div>` : ""}
@@ -570,6 +571,8 @@ function productSheet(pid) {
     $("#ps-sell", b).onclick = () => { closeSheet(true); const go = v => { addToCart(p.id, v); U.tab = "sell"; U.sub = null; pref.set("tab", "sell"); render(); toast("Added to sale"); };
       if ((p.variants || []).length) pickVariant(p, go); else go(""); };
     if ($("#ps-adj", b)) $("#ps-adj", b).onclick = () => adjustSheet(p);
+    if ($("#ps-cam", b)) $("#ps-cam", b).onchange = async e => { const f = e.target.files[0]; if (!f) return;
+      try { const photo = await compressPhoto(f); const {id, ...rest} = p; await PJ.put("product", {...rest, photo}, p.id); toast("Photo saved"); productSheet(p.id); } catch (ex) { toast(ex.message, true); } };
     if ($("#ps-edit", b)) $("#ps-edit", b).onclick = () => productForm(p);
   });
 }
@@ -611,8 +614,11 @@ function productForm(p) {
   const cats = [...new Set([...D.settings.categories, ...categories(D)])];
   let ptype = p.consign ? "consign" : p.freebie ? "freebie" : "own";
   openSheet(isNew ? "New product" : "Edit product", `
-    <div class="row" style="gap:14px;margin-bottom:12px"><label class="thumb" style="width:76px;height:76px;border-radius:16px;cursor:pointer" id="pf-ph">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : ic("camera")}<input type="file" accept="image/*" id="pf-file" hidden></label>
-      <div class="grow"><div class="field" style="margin:0"><label for="pf-name">Name</label><input class="in-text" id="pf-name" value="${esc(p.name)}" placeholder="e.g. JOOLA Gen 5"></div></div></div>
+    <div class="row" style="gap:14px;margin-bottom:8px;align-items:center"><label class="thumb" style="width:96px;height:96px;border-radius:18px;cursor:pointer;flex:none" id="pf-ph" aria-label="Take a photo">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : ic("camera")}<input type="file" accept="image/*" capture="environment" id="pf-cam" hidden></label>
+      <div class="grow" style="display:grid;gap:8px">
+        <label class="btn primary" style="cursor:pointer">${ic("camera")} ${p.photo ? "Retake photo" : "Take photo"}<input type="file" accept="image/*" capture="environment" id="pf-cam2" hidden></label>
+        <div class="row" style="gap:8px"><label class="btn grow" style="cursor:pointer">${ic("upload")} From gallery<input type="file" accept="image/*" id="pf-file" hidden></label><button class="btn" id="pf-rmph" ${p.photo ? "" : "hidden"} aria-label="Remove photo">${ic("x")}</button></div></div></div>
+    <div class="field"><label for="pf-name">Name</label><input class="in-text" id="pf-name" value="${esc(p.name)}" placeholder="e.g. JOOLA Gen 5"></div>
     <div class="two"><div class="field"><label for="pf-brand">Brand</label><input class="in-text" id="pf-brand" value="${esc(p.brand)}"></div>
       <div class="field"><label for="pf-model">Model / edition</label><input class="in-text" id="pf-model" value="${esc(p.model)}" placeholder="optional"></div></div>
     <div class="two"><div class="field"><label for="pf-cat">Category</label><input class="in-text" id="pf-cat" list="pf-cats" value="${esc(p.category)}"><datalist id="pf-cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
@@ -648,7 +654,10 @@ function productForm(p) {
     $("#pf-mgo", b).onclick = () => { const mg = num($("#pf-mg", b).value || D.settings.minMargin); const c = num($("#pf-cost", b).value); if (!c || mg >= 100) return; $("#pf-price", b).value = Math.ceil(c / (1 - mg / 100) / 10) * 10; drawM(); };
     $("#pf-va", b).onclick = () => { const n = $("#pf-vn", b).value.trim(); if (!n || p.variants.some(v => v.name.toLowerCase() === n.toLowerCase())) return; p.variants.push({name: n, color: VCOLORS[p.variants.length % VCOLORS.length]}); $("#pf-vn", b).value = ""; drawV(); };
     $("#pf-vn", b).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("#pf-va", b).click(); } };
-    $("#pf-file", b).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { p.photo = await compressPhoto(f); $("#pf-ph", b).firstChild.replaceWith(Object.assign(document.createElement("img"), {src: p.photo, alt: ""})); } catch (ex) { toast(ex.message, true); } };
+    const showPh = () => { const box = $("#pf-ph", b); const inp = $("#pf-cam", b); box.innerHTML = p.photo ? `<img src="${esc(p.photo)}" alt="">` : ic("camera"); box.appendChild(inp); $("#pf-rmph", b).hidden = !p.photo; };
+    const onPhoto = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { p.photo = await compressPhoto(f); showPh(); toast("Photo added"); } catch (ex) { toast(ex.message, true); } };
+    ["#pf-cam", "#pf-cam2", "#pf-file"].forEach(id => $(id, b).onchange = onPhoto);
+    $("#pf-rmph", b).onclick = () => { p.photo = ""; showPh(); };
     $("#pf-save", b).onclick = async () => {
       const data = {name: $("#pf-name", b).value.trim(), brand: $("#pf-brand", b).value.trim(), model: $("#pf-model", b).value.trim(), category: $("#pf-cat", b).value.trim(), sku: $("#pf-sku", b).value.trim(),
         cost: r2(num($("#pf-cost", b).value)), price: r2(num($("#pf-price", b).value)), low: Math.round(num($("#pf-low", b).value)), notes: $("#pf-notes", b).value.trim(), photo: p.photo || "", variants: p.variants,
