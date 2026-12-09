@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.5.0";
+const VERSION = "3.5.1";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -844,8 +844,8 @@ function productForm(p) {
     <div class="field"><label for="pf-name">Name</label><input class="in-text" id="pf-name" value="${esc(p.name)}" placeholder="e.g. JOOLA Gen 5"></div>
     <div class="two"><div class="field"><label for="pf-brand">Brand</label><input class="in-text" id="pf-brand" value="${esc(p.brand)}"></div>
       <div class="field"><label for="pf-model">Model / edition</label><input class="in-text" id="pf-model" value="${esc(p.model)}" placeholder="optional"></div></div>
-    <div class="two"><div class="field"><label for="pf-cat">Category</label><input class="in-text" id="pf-cat" list="pf-cats" value="${esc(p.category)}"><datalist id="pf-cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
-      <div class="field"><label for="pf-sku">SKU / code</label><input class="in-text" id="pf-sku" value="${esc(p.sku)}" placeholder="optional"></div></div>
+    ${catField("pf-cat", cats, p.category)}
+    <div class="field"><label for="pf-sku">SKU / code</label><input class="in-text" id="pf-sku" value="${esc(p.sku)}" placeholder="optional"></div>
     <div class="two"><div class="field" id="pf-cf"><label for="pf-cost">Cost (landed)</label><input class="in-text num" id="pf-cost" inputmode="decimal" value="${esc(p.cost)}"></div>
       <div class="field"><label for="pf-price">Selling price</label><input class="in-text num" id="pf-price" inputmode="decimal" value="${esc(p.price)}"></div></div>
     <div class="row" style="margin:-4px 0 12px;gap:8px"><span class="note grow" id="pf-m"></span><span class="note">Price for</span><input class="in-text num" id="pf-mg" inputmode="decimal" style="width:64px;min-height:36px;padding:6px 8px" placeholder="${D.settings.minMargin}"><span class="note">% margin</span><button class="btn" id="pf-mgo" style="min-height:36px;padding:6px 10px">Set</button></div>
@@ -884,7 +884,7 @@ function productForm(p) {
     const readF = () => Object.assign(p, {name: $("#pf-name", b).value, brand: $("#pf-brand", b).value, model: $("#pf-model", b).value, category: $("#pf-cat", b).value, sku: $("#pf-sku", b).value,
       cost: $("#pf-cost", b).value, price: $("#pf-price", b).value, low: $("#pf-low", b).value, notes: $("#pf-notes", b).value, consignor: $("#pf-con", b).value, ptype, _new: isNew});
     $("#pf-ka", b).onclick = () => { readF(); const snap = p; productPicker("Add to kit", (pid, v) => { const ex = snap.bundle.find(x => x.pid === pid && (x.v || "") === (v || "")); if (ex) ex.qty++; else snap.bundle.push({pid, v: v || "", qty: 1}); productForm(snap); }, () => productForm(snap), {noKits: true, noFreebies: false}); };
-    drawV(); drawK(); drawM(); drawT();
+    wireCat(b, "pf-cat"); drawV(); drawK(); drawM(); drawT();
     $("#pf-cost", b).oninput = drawM; $("#pf-price", b).oninput = drawM;
     $("#pf-mgo", b).onclick = () => { const mg = num($("#pf-mg", b).value || D.settings.minMargin); const c = num($("#pf-cost", b).value); if (!c || mg >= 100) return; $("#pf-price", b).value = Math.ceil(c / (1 - mg / 100) / 10) * 10; drawM(); };
     $("#pf-va", b).onclick = () => { const n = $("#pf-vn", b).value.trim(); if (!n || p.variants.some(v => v.name.toLowerCase() === n.toLowerCase())) return; p.variants.push({name: n, color: VCOLORS[p.variants.length % VCOLORS.length]}); $("#pf-vn", b).value = ""; drawV(); };
@@ -1256,6 +1256,22 @@ function preorderSheet(e) {
 /* ---- count stock (fast physical count) ---- */
 /* ---- new items found during a count (staff give name, price, quantity; the owner adds the cost) ---- */
 const countTotal = () => Object.keys(U.counts).length + U.newItems.length;
+// category picker: tap a chip, or tap New to type one (phones don't show datalist suggestions reliably)
+function catField(id, cats, val) {
+  val = val || ""; const list = [...new Set([...cats, ...(val ? [val] : [])])].filter(Boolean);
+  return `<div class="field"><div class="lbl" style="margin-bottom:6px">Category</div>
+    <div class="seg" data-catfor="${id}">${list.map(c => `<button type="button" class="chip" data-catv="${esc(c)}" aria-pressed="${c === val}">${cic(c)}${esc(c)}</button>`).join("")}<button type="button" class="chip" data-catnew aria-pressed="false">${ic("plus")} New</button></div>
+    <input class="in-text" id="${id}" value="${esc(val)}" placeholder="Type the new category" autocomplete="off" style="margin-top:8px" hidden></div>`;
+}
+function wireCat(b, id) {
+  const box = b.querySelector(`[data-catfor="${id}"]`); const inp = $("#" + id, b); if (!box || !inp) return;
+  const chips = () => [...box.querySelectorAll("[data-catv]")];
+  chips().forEach(x => x.onclick = () => { const on = x.getAttribute("aria-pressed") === "true";
+    chips().forEach(y => y.setAttribute("aria-pressed", "false")); box.querySelector("[data-catnew]").setAttribute("aria-pressed", "false");
+    if (!on) x.setAttribute("aria-pressed", "true"); inp.value = on ? "" : x.dataset.catv; inp.hidden = true; buzz(6); });
+  box.querySelector("[data-catnew]").onclick = e => { chips().forEach(y => y.setAttribute("aria-pressed", "false")); e.currentTarget.setAttribute("aria-pressed", "true");
+    inp.value = ""; inp.hidden = false; inp.focus(); };
+}
 function newItemSheet(idx, mode) {
   const dl = mode === "delivery";
   const D = PJ.derive(); const own = isOwner(); const it = idx != null ? {...U.newItems[idx]} : {name: "", brand: "", category: "", price: "", cost: "", qty: "", photo: ""};
@@ -1264,8 +1280,8 @@ function newItemSheet(idx, mode) {
     <div class="row" style="gap:12px;margin-bottom:10px"><label class="thumb" style="width:84px;height:84px;border-radius:16px;cursor:pointer;flex:none" id="ni-ph">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : ic("camera")}<input type="file" accept="image/*" capture="environment" id="ni-cam" hidden></label>
       <label class="btn grow" style="cursor:pointer">${ic("camera")} ${it.photo ? "Retake photo" : "Take photo"}<input type="file" accept="image/*" capture="environment" id="ni-cam2" hidden></label></div>
     <div class="field"><label for="ni-n">Name</label><input class="in-text" id="ni-n" value="${esc(it.name)}" placeholder="e.g. Selkirk Pro S1 balls (3-pack)"></div>
-    <div class="two"><div class="field"><label for="ni-b">Brand</label><input class="in-text" id="ni-b" value="${esc(it.brand)}"></div>
-      <div class="field"><label for="ni-c">Category</label><input class="in-text" id="ni-c" list="ni-cats" value="${esc(it.category)}"><datalist id="ni-cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></div></div>
+    <div class="field"><label for="ni-b">Brand</label><input class="in-text" id="ni-b" value="${esc(it.brand)}"></div>
+    ${catField("ni-c", cats, it.category)}
     <div class="two"><div class="field"><label for="ni-p">Selling price</label><input class="in-text num" id="ni-p" inputmode="decimal" value="${esc(it.price)}"></div>
       <div class="field"><label for="ni-q">${dl ? "How many came in" : "How many on the shelf"}</label><input class="in-text num" id="ni-q" inputmode="numeric" value="${esc(it.qty)}"></div></div>
     ${own ? `<div class="field"><label for="ni-k">Cost each (landed)</label><input class="in-text num" id="ni-k" inputmode="decimal" value="${esc(it.cost)}"></div>` : ""}
@@ -1273,7 +1289,7 @@ function newItemSheet(idx, mode) {
     <button class="btn primary block" id="ni-ok">${idx != null ? "Save" : dl ? "Send to the owner" : "Add to count"}</button>
     ${idx != null ? `<button class="btn danger block" id="ni-del" style="margin-top:10px">Remove</button>` : ""}`, b => {
     const onPhoto = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { it.photo = await compressPhoto(f); const box = $("#ni-ph", b); const inp = $("#ni-cam", b); box.innerHTML = `<img src="${esc(it.photo)}" alt="">`; box.appendChild(inp); } catch (ex) { toast(ex.message, true); } };
-    $("#ni-cam", b).onchange = onPhoto; $("#ni-cam2", b).onchange = onPhoto;
+    $("#ni-cam", b).onchange = onPhoto; $("#ni-cam2", b).onchange = onPhoto; wireCat(b, "ni-c");
     $("#ni-ok", b).onclick = () => {
       const v = {...it, name: $("#ni-n", b).value.trim(), brand: $("#ni-b", b).value.trim(), category: $("#ni-c", b).value.trim(), price: r2(num($("#ni-p", b).value)), qty: Math.max(0, Math.round(num($("#ni-q", b).value))), ...(own ? {cost: r2(num($("#ni-k", b).value))} : {})};
       if (!v.name) return $("#ni-err", b).textContent = "Give it a name.";
