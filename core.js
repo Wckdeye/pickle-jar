@@ -183,7 +183,18 @@ const isAuth = e => e && (e.status === 401 || e.code === "PGRST301" || /JWT|not 
 
 /* ---------- shop math (recomputed whenever records change) ---------- */
 let derived = null;
-const DEFAULT_CATEGORIES = ["Paddles", "Pre-loved", "Balls", "Bags", "Accessories", "Apparel", "Shoes", "Caps", "Bottles", "Collectibles"];
+const ACCTS = ["Cash", "GCash", "Maya", "Bank transfer"];
+const CASH_TYPES = {
+  opening: {label: "Starting balance", sign: 1, hint: "What's in this account on day one"},
+  capital: {label: "Capital put in", sign: 1, hint: "Your own money added to the shop"},
+  stockpay: {label: "Stock purchase paid", sign: -1, hint: "Paying a supplier (if not entered as a restock)"},
+  buildout: {label: "Build-out / equipment", sign: -1, hint: "Shelves, signage, racks, tools"},
+  draw: {label: "Owner draw", sign: -1, hint: "Money you take out for yourself"},
+  other_in: {label: "Other money in", sign: 1, hint: ""},
+  other_out: {label: "Other money out", sign: -1, hint: ""},
+  transfer: {label: "Transfer", sign: 0, hint: "Move money between accounts, e.g. cash deposited to bank"}
+};
+const DEFAULT_CATEGORIES =["Paddles", "Pre-loved", "Balls", "Bags", "Accessories", "Apparel", "Shoes", "Caps", "Bottles", "Collectibles"];
 const DEFAULT_SETTINGS = {shopName: "The Pickle Jar", minMargin: 15, receiptFooter: "Thank you! Serve something fresh.", categories: DEFAULT_CATEGORIES};
 
 function derive() {
@@ -254,6 +265,31 @@ function derive() {
   const preorders = list("preorder").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const openPre = preorders.filter(p => p.status === "open" || p.status === "arrived");
 
+  // ---- cash ledger: every peso in or out, per account ----
+  const cashEntries = list("cash").map(r => ({id: r.id, ...r.data}));
+  const closings = list("closing").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.at || b.date || "").localeCompare(a.at || a.date || ""));
+  const ledger = [];
+  const acct = m => ACCTS.includes(m) ? m : "Cash";
+  const L = (date, a, amt, what, sub, kind, ref, group) => { amt = r2(amt); if (amt) ledger.push({date: date || "", acct: acct(a), amt, what, sub: sub || "", kind, ref, group: group || kind}); };
+  for (const s of sales) { const dep = Math.min(+s.deposit || 0, +s.paid || 0); L(s.date, s.method, (+s.paid || 0) - dep, "Sale #" + s.no, s.customer, "sale", s.id, "sales"); }
+  for (const p of preorders) if (+p.deposit > 0 && p.status !== "cancelled") L(p.date, p.depMethod, +p.deposit, "Pre-order deposit", p.customer + " · " + p.item, "preorder", p.id, "sales");
+  for (const p of payments) L(p.date, p.method, +p.amount, "Utang payment", p.customer, "payment", p.id, "sales");
+  for (const e of expenses) L(e.date, e.method, -(+e.amount || 0), e.notes || e.category, e.category, "expense", e.id, "expense");
+  for (const po of payouts) L(po.date, po.method, -(+po.amount || 0), "Consignor payout", po.consignor, "payout", po.id, "payout");
+  for (const pu of purchases) if (pu.status === "received" && ACCTS.includes(pu.paidFrom)) {
+    const tot = landed(pu).reduce((t, i) => t + i.qty * i.landed, 0); L(pu.date, pu.paidFrom, -tot, "Restock paid", (pu.ref || "") + (pu.supplier ? " · " + pu.supplier : ""), "purchase", pu.id, "stock"); }
+  for (const c of cashEntries) {
+    const t = CASH_TYPES[c.type] || CASH_TYPES.other_out; const a = +c.amount || 0;
+    if (c.type === "transfer") { L(c.date, c.acct, -a, "Transfer to " + c.to, c.notes, "cash", c.id, "transfer"); L(c.date, c.to, a, "Transfer from " + c.acct, c.notes, "cash", c.id, "transfer"); }
+    else L(c.date, c.acct, t.sign * a, t.label, c.notes, "cash", c.id, c.type);
+  }
+  for (const cl of closings) for (const a of ACCTS) { const d = +(cl.diff || {})[a] || 0; if (d) L(cl.date, a, d, d > 0 ? "Over at closing" : "Short at closing", cl.notes || cl.by, "closing", cl.id, "overshort"); }
+  ledger.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const balances = Object.fromEntries(ACCTS.map(a => [a, 0])); for (const m of ledger) balances[m.acct] = r2(balances[m.acct] + m.amt);
+  const cashTotal = r2(Object.values(balances).reduce((t, v) => t + v, 0));
+  const sumG = g => r2(ledger.filter(m => m.group === g).reduce((t, m) => t + m.amt, 0));
+  const capital = {in: sumG("capital"), draws: -sumG("draw"), buildout: -sumG("buildout"), stock: -sumG("stock") - sumG("stockpay"), overshort: sumG("overshort"), hasOpening: cashEntries.some(c => c.type === "opening")};
+
   let units = 0, valueCost = 0, valueRetail = 0, cUnits = 0, cRetail = 0, fUnits = 0, fCost = 0;
   for (const p of products) { const q = stockOf(p.id); if (q > 0) {
     if (p.consign) { cUnits += q; cRetail += q * (+p.price || 0); continue; }
@@ -261,6 +297,7 @@ function derive() {
     units += q; valueCost += q * (+p.cost || 0); valueRetail += q * (+p.price || 0); } }
 
   derived = {settings, products, P, stockOf, moves, purchases, adjusts, sales, allSales, payments, customers, saleLeft, expenses,
+    ledger, balances, cashTotal, capital, cashEntries, closings,
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
     utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
@@ -375,5 +412,5 @@ function backup() {
 }
 
 window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, kick, pendingCount, onChange, derive, report, landed,
-  importOld, backup, uuid, uuidFrom, today, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS};
+  importOld, backup, uuid, uuidFrom, today, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, CASH_TYPES};
 })();
