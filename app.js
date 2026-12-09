@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.1.0";
+const VERSION = "3.2.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -433,6 +433,15 @@ function cartTotals(D) {
   return {sub: r2(sub), disc: r2(disc), total, dep, paid: r2(paid), owe: r2(total - paid), cogs: r2(cogs), fc: r2(fc), profit: r2(total - cogs - fc)};
 }
 const doneLabel = t => `${t.owe > 0 ? "Save with utang" : "Complete sale"} · ${peso(r2(t.total - t.dep))}`;
+// the "sealed" moment: jar lid drops on, tick draws in
+function sealed(total, utang) {
+  return new Promise(res => {
+    const el = document.createElement("div"); el.className = "sealfx"; el.setAttribute("role", "status");
+    el.innerHTML = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 16c-3 2-5 5-5 9v12a5 5 0 0 0 5 5h20a5 5 0 0 0 5-5V25c0-4-2-7-5-9"/><g class="lid"><rect x="12" y="7" width="24" height="7" rx="2"/></g><path class="tick" d="M17 29l5 5 9-10"/></svg>
+      <b>${utang ? "Saved — utang" : "Sealed"}</b><span>${peso(total)}</span><small>Sealed for better play</small>`;
+    document.body.appendChild(el); const done = () => { el.remove(); res(); }; el.onclick = done; setTimeout(done, 1100);
+  });
+}
 const buzz = (ms = 12) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 function coTotals(t, c, own) {
   return `<span class="muted">Subtotal</span><span class="amt">${peso(t.sub)}</span>
@@ -578,7 +587,7 @@ async function completeSale() {
       else if (ph && !k.rec.phone) await PJ.put("customer", {...PJ.get(k.rec.id).data, phone: ph}, k.rec.id); }
     if (c.preorder) { const pr = PJ.get(c.preorder); if (pr) await PJ.put("preorder", {...pr.data, status: "done", saleId: rec.id, doneAt: today()}, c.preorder); }
     U.cart = newCart(); saveCart(); closeSheet(true); buzz([20, 40, 20]);
-    render(); receiptSheet({id: rec.id, ...data}, true);
+    render(); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true);
   } finally { saving = false; }
 }
 function receiptText(s) {
