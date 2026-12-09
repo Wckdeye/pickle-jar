@@ -1,6 +1,6 @@
 // The Pickle Jar service worker: the app opens with no internet,
 // and picks up the newest version whenever there is internet.
-const VERSION = "pj-v8";
+const VERSION = "pj-v9";
 const SHELL = ["./", "./index.html", "./app.js", "./core.js", "./config.js", "./supabase.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 const APP_FILES = /\/(index\.html|app\.js|core\.js|config\.js|manifest\.webmanifest)?$/;
 

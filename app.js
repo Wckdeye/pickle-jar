@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.2.0";
+const VERSION = "3.3.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -57,6 +57,27 @@ const IC = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'
 };
+// small line icons per category, used on chips and on tiles without a photo
+const CAT_IC = {
+  paddle: '<path d="M8.5 2.5h7a3.5 3.5 0 0 1 3.5 3.5v5.5a5.5 5.5 0 0 1-5.5 5.5h-3A5.5 5.5 0 0 1 5 11.5V6a3.5 3.5 0 0 1 3.5-3.5z"/><path d="M10.5 17v4.5h3V17"/>',
+  ball: '<circle cx="12" cy="12" r="8"/><circle cx="9" cy="9" r=".9"/><circle cx="14" cy="10" r=".9"/><circle cx="10" cy="14.5" r=".9"/><circle cx="15" cy="15" r=".9"/>',
+  bag: '<rect x="4" y="8" width="16" height="12" rx="2.5"/><path d="M9 8V6a3 3 0 0 1 6 0v2M4 13h16"/>',
+  shirt: '<path d="M8 4 4 7l2 3 2-1v11h8V9l2 1 2-3-4-3c-.5 1.5-2 2.5-4 2.5S8.5 5.5 8 4z"/>',
+  cap: '<path d="M4 15a8 8 0 0 1 16 0z"/><path d="M12 15h9"/><path d="M12 7v1"/>',
+  shoe: '<path d="M3 16v-5l5 1 3-4 4 3 6 2v3z"/><path d="M3 18h18"/>',
+  bottle: '<path d="M10 3h4v3l1.5 2v12h-7V8L10 6z"/><path d="M8.5 12h7"/>',
+  car: '<path d="M4 15v-3l2-4h12l2 4v3z"/><circle cx="7.5" cy="16" r="1.5"/><circle cx="16.5" cy="16" r="1.5"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.3"/>',
+  loop: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>',
+  kit: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5h8v2M3 12h18"/>',
+  gift: '<rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v8.5h14V12M12 8v12.5"/>',
+  box: '<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>'
+};
+const catIcon = c => { c = String(c || "").toLowerCase();
+  return /pre-?loved|second/.test(c) ? "loop" : /paddle/.test(c) ? "paddle" : /ball/.test(c) ? "ball" : /bag/.test(c) ? "bag" : /apparel|shirt|cloth|wear/.test(c) ? "shirt"
+    : /cap|hat/.test(c) ? "cap" : /shoe/.test(c) ? "shoe" : /bottle/.test(c) ? "bottle" : /collect|diecast|toy/.test(c) ? "car" : /kit/.test(c) ? "kit" : /access|grip|tape/.test(c) ? "tag" : "box"; };
+const cic = (c, size = 15) => `<svg class="ic" style="width:${size}px;height:${size}px" viewBox="0 0 24 24" aria-hidden="true">${CAT_IC[catIcon(c)]}</svg>`;
+const tileBadge = (p, D) => p.consign ? `<span class="tbadge cons">Consignment</span>` : /pre-?loved/i.test(p.category || "") ? `<span class="tbadge">Pre-loved</span>` : D.isKit(p) ? `<span class="tbadge kit">Kit</span>` : "";
 const ic = (n, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 
 function toast(msg, bad) {
@@ -304,8 +325,8 @@ function ownerHome(D) {
   return `
   <section class="hero">
     <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="big">${peso(r.sales)}</div>
-    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}${r.returns ? ` · ${peso(r.returns)} returned` : ""}</div>
+    <div class="row" style="align-items:flex-start"><div class="grow"><div class="big">${peso(r.sales)}</div>
+    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}${r.returns ? ` · ${peso(r.returns)} returned` : ""}</div></div>${U.period === "today" ? goalRing(D, r.sales) : ""}</div>
     <div class="kpis"><div><div class="eyebrow">Gross profit</div><div class="v gold">${peso(r.gross)}</div></div>
       <div><div class="eyebrow">Expenses</div><div class="v">${peso(r.expenses)}</div></div>
       <div><div class="eyebrow">Net</div><div class="v ${r.net < 0 ? "bad" : "good"}">${peso(r.net)}</div></div></div>
@@ -321,6 +342,12 @@ function ownerHome(D) {
   <section class="card"><div class="section-h"><h2>Latest sales</h2><button class="link" data-go="sales">All sales</button></div>
     ${D.allSales.length ? `<div class="list">${D.allSales.slice(0, 4).map(saleRow).join("")}</div>` : `<div class="empty">No sales yet.</div>`}</section>`;
 }
+function goalRing(D, sales) {
+  const g = +D.settings.dailyGoal || 0; if (!g) return "";
+  const pct = Math.min(1, sales / g), R = 26, C = 2 * Math.PI * R;
+  return `<div class="goal" title="Today's goal"><div class="ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${R}" class="tr"/><circle cx="32" cy="32" r="${R}" class="fl" style="stroke-dasharray:${C};stroke-dashoffset:${C * (1 - pct)}"/></svg>
+    <span class="num">${Math.round(pct * 100)}%</span></div><small>goal ${peso(g)}</small></div>`;
+}
 function staffHome(D) {
   const t = today(); const r = PJ.report(t, t); const closedToday = D.closings.find(c => c.date === t);
   const mine = D.allSales.filter(s => s.date === t).slice(0, 5);
@@ -329,8 +356,8 @@ function staffHome(D) {
   const pendCount = D.counts.find(c => c.status === "pending" && c.byId === S.user.id);
   return `
   <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
-  <section class="hero"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
-    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}</div>
+  <section class="hero"><div class="row" style="align-items:flex-start"><div class="grow"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
+    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}</div></div>${goalRing(D, r.sales)}</div>
     <div class="kpis">${PJ.ACCTS.slice(0, 3).map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v">${peso(r.byMethod[a] || 0)}</div></div>`).join("")}</div></section>
   ${declined.length ? `<section class="card" style="border-color:var(--bad)"><b class="bad">Utang not approved — collect payment</b><div class="list">${declined.map(saleRow).join("")}</div></section>` : ""}
   ${arrived.length ? `<section class="card"><div class="section-h"><h2>Ready for pickup</h2><button class="link" data-go="preorders">Pre-orders</button></div><div class="list">${arrived.map(p => `<button class="li" data-pre="${p.id}"><span class="thumb" style="font-size:13px">${esc(initials(p.customer))}</span><span class="grow"><span class="t ell" style="display:block">${esc(p.customer)} · ${esc(p.item)}</span><span class="s">${p.deposit ? peso(p.deposit) + " deposit paid" : "No deposit"}</span></span>${ic("chev")}</button>`).join("")}</div></section>` : ""}
@@ -383,7 +410,7 @@ function saleRow(s) {
 }
 function thumb(p) {
   if (p && p.photo) return `<span class="thumb"><img src="${esc(p.photo)}" alt="" loading="lazy"></span>`;
-  return `<span class="thumb">${esc(initials(p?.brand || p?.name))}</span>`;
+  return `<span class="thumb">${p?.category ? cic(p.category, 20) : esc(initials(p?.brand || p?.name))}</span>`;
 }
 
 /* ================= sell ================= */
@@ -391,7 +418,7 @@ function categories(D) { const s = new Set(D.products.filter(p => !p.freebie).ma
 function sellScreen(D) {
   const cats = categories(D);
   return `<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
-    ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${esc(c)}</button>`).join("")}</div>` : ""}</div>
+    ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${cic(c)}${esc(c)}</button>`).join("")}</div>` : ""}</div>
     <div id="sell-res">${sellResults(D)}</div>
     <p class="note" style="text-align:center;margin:0">Tap to add · hold for details</p>`;
 }
@@ -404,7 +431,7 @@ function sellResults(D) {
   return `<div class="pgrid">${items.map(p => {
     const q = D.stockOf(p.id); const inCart = U.cart.items.filter(i => i.pid === p.id).reduce((t, i) => t + i.qty, 0);
     return `<button class="pcard ${q <= 0 ? "out" : ""}" data-add="${p.id}" aria-label="Add ${esc(pname(p))}">${inCart ? `<span class="incart">${inCart}</span>` : ""}
-      <span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : esc(initials(p.brand || p.name))}</span>
+      ${tileBadge(p, D)}<span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="ph">${cic(p.category, 40)}<span>${esc(initials(p.brand || p.name))}</span></span>`}</span>
       <span class="nm">${esc(pname(p))}</span>
       ${(p.variants || []).length ? `<span>${p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${D.stockOf(p.id, v.name)}</span>`).join("")}</span>` : ""}
       <span class="row" style="margin-top:auto"><span class="pr grow">${peso(p.price)}</span><span class="badge ${q <= 0 ? "out" : q <= (+p.low || 0) ? "low" : ""}">${q <= 0 ? "Out" : q + " left"}</span></span></button>`;
@@ -497,7 +524,7 @@ function checkoutSheet() {
           <div class="seg" style="margin-bottom:6px">${METHODS.map(m => `<button class="chip" data-dpm="${m}" aria-pressed="${c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}</div>
           <div class="note" id="co-owe">${t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${own ? "" : " — sent to the owner for approval"}.` : ""}</div>` : ""}
         <div class="err" id="co-err" style="margin:6px 0"></div>
-        <div class="btns"><button class="btn" id="co-clear" aria-label="Clear sale">${ic("x")}</button><button class="btn primary" id="co-done" style="flex:4;font-size:16px">${doneLabel(t)}</button></div>
+        <div class="btns"><button class="btn" id="co-clear" aria-label="Clear sale">${ic("x")}</button><button class="btn" id="co-show" aria-label="Show customer">${ic("share")}</button><button class="btn primary" id="co-done" style="flex:4;font-size:16px">${doneLabel(t)}</button></div>
       </div>`;
       wire();
     });
@@ -523,6 +550,7 @@ function checkoutSheet() {
       $("#co-more", co).onclick = () => { closeSheet(); U.tab = "sell"; U.sub = null; render(); };
       $("#x-free", co).onclick = () => productPicker("Add a freebie", (pid, v) => { addToCart(pid, v, "freebies"); checkoutSheet(); }, () => checkoutSheet(), {noKits: true});
       $("#co-done", co).onclick = completeSale;
+      $("#co-show", co).onclick = () => customerView();
     };
     // refresh just the numbers while typing (a full redraw would swallow the tap on the Complete button)
     const upd = () => {
@@ -537,6 +565,21 @@ function checkoutSheet() {
     };
     draw();
   });
+}
+// full-screen view to turn the phone around to the customer: total + QR for the chosen app
+function customerView() {
+  const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); const due = r2(t.total - t.dep - (c.credit ? 0 : 0));
+  const qrs = [["GCash", D.settings.gcashQR], ["Maya", D.settings.mayaQR]].filter(x => x[1]);
+  const pick = qrs.find(x => x[0] === c.method) || qrs[0];
+  const el = document.createElement("div"); el.className = "custview"; el.setAttribute("role", "dialog");
+  const draw = q => { el.innerHTML = `<div class="cv-brand"><span class="jar">${ic("jar")}</span><span>${esc(D.settings.shopName)}</span></div>
+    <div class="cv-items">${c.items.map(i => `${i.qty} × ${esc(pname(D.P.get(i.pid), i.v))}`).join("<br>")}</div>
+    <div class="eyebrow">Total to pay</div><div class="cv-total num">${peso(c.credit ? r2(t.total - t.dep) : due)}</div>
+    ${q ? `<div class="cv-qr"><img src="${esc(q[1])}" alt="${esc(q[0])} QR code"></div><div class="cv-tabs">${qrs.map(x => `<button class="chip" data-cvq="${x[0]}" aria-pressed="${x[0] === q[0]}">Pay with ${x[0]}</button>`).join("")}</div>`
+      : `<p class="note" style="text-align:center">${isOwner() ? "Add your GCash and Maya QR codes in Settings to show them here." : "Cash, GCash, Maya or bank transfer."}</p>`}
+    <small>Sealed for better play · tap anywhere to close</small>`;
+    $$("[data-cvq]", el).forEach(b => b.onclick = e => { e.stopPropagation(); draw(qrs.find(x => x[0] === b.dataset.cvq)); }); };
+  draw(pick); el.onclick = () => el.remove(); document.body.appendChild(el);
 }
 function productPicker(title, cb, onCancel, opts = {}) {
   const D = PJ.derive();
@@ -607,6 +650,7 @@ function receiptText(s) {
     if (rt.toUtang) L.push(`  Off balance: ${peso(rt.toUtang)}`); if (rt.refund) L.push(`  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}: ${peso(rt.refund)}`); }
   if (left > 0) L.push(`Balance due: ${peso(left)}`);
   if (D.settings.receiptFooter) L.push("", D.settings.receiptFooter);
+  if (!/sealed for better play/i.test(D.settings.receiptFooter || "")) L.push("— Sealed for better play —");
   return L.join("\n");
 }
 async function shareText(text, title) {
@@ -619,7 +663,7 @@ function receiptSheet(s, fresh) {
   const profit = r2(s.total - (s.cogs || 0) - (s.freebieCost || 0));
   openSheet(fresh ? "Sale saved ✓" : `Sale #${s.no}`, `
     ${s.voided ? `<div class="badge out" style="margin-bottom:10px">Voided${s.voidReason ? " — " + esc(s.voidReason) : ""}</div>` : ""}
-    <div class="receipt">${esc(receiptText(s))}</div>
+    <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
     <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send receipt</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
@@ -761,12 +805,12 @@ function adjustSheet(p) {
     };
   });
 }
-function compressPhoto(file) {
+function compressPhoto(file, max = 480, quality = .72) {
   return new Promise((res, rej) => {
     const img = new Image(); const url = URL.createObjectURL(file);
-    img.onload = () => { const max = 480; const k = Math.min(1, max / Math.max(img.width, img.height));
+    img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg", .72)); };
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg", quality)); };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Couldn't read that photo")); }; img.src = url;
   });
 }
@@ -960,6 +1004,8 @@ function moreScreen(D) {
       <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
       ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
       <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
+      <div class="lbl" style="margin:14px 0 6px">Look on this phone</div>
+      <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
       <p class="note" style="text-align:center;margin:12px 0 0">Pickle Jar app v${VERSION} · works offline</p></div>`;
 }
 
@@ -1410,6 +1456,9 @@ function settingsScreen(D) {
     <div class="lbl" style="margin-bottom:6px">Staff can record utang payments</div>
     <div class="seg" style="margin-bottom:6px"><button class="chip" data-sp="0" aria-pressed="${!s.staffPayments}">No, only me</button><button class="chip" data-sp="1" aria-pressed="${!!s.staffPayments}">Yes</button></div>
     <p class="note" style="margin:0 0 12px">Staff can always sell on utang, but those sales wait for your approval.</p>
+    <div class="field"><label for="st-goal">Daily sales goal (shows as a ring on Home; leave empty for none)</label><input class="in-text num" id="st-goal" inputmode="decimal" value="${esc(s.dailyGoal || "")}" placeholder="e.g. 15000"></div>
+    <div class="lbl" style="margin-bottom:6px">Payment QR codes for the customer screen</div>
+    <div class="two" style="margin-bottom:12px">${["gcash", "maya"].map(k => `<label class="qrpick">${(U.qr?.[k] ?? s[k + "QR"]) ? `<img src="${esc(U.qr?.[k] ?? s[k + "QR"])}" alt="">` : ic("camera")}<span>${k === "gcash" ? "GCash" : "Maya"} QR</span><input type="file" accept="image/*" data-qr="${k}" hidden></label>`).join("")}</div>
     <button class="btn primary block" id="st-save">Save settings</button></div>`;
 }
 
@@ -1448,6 +1497,8 @@ function bind(D) {
   $$("[data-act=new-exp]").forEach(b => b.onclick = () => expenseSheet(null));
   $$("[data-act=new-pre]").forEach(b => b.onclick = () => preorderSheet(null));
   $$("[data-act=new-cust]").forEach(b => b.onclick = () => customerEditSheet(null));
+  $$("[data-theme-set]").forEach(b => b.onclick = () => { const t = b.dataset.themeSet; pref.set("theme", t); if (t === "light") document.documentElement.dataset.theme = "light"; else delete document.documentElement.dataset.theme;
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "light" ? "#F4EFE4" : "#0A0907"; render(); });
   $$("[data-act=new-cash]").forEach(b => b.onclick = () => cashEntrySheet(null));
   $$("[data-act=opening]").forEach(b => b.onclick = () => openingSheet());
   $$("[data-act=close-day]").forEach(b => b.onclick = e => { e.stopPropagation(); closingSheet(); });
@@ -1478,7 +1529,9 @@ function bind(D) {
   $$("[data-role]").forEach(b => b.onclick = async () => { const [uid, role] = b.dataset.role.split(":"); b.disabled = true; try { await S.api.setRole(uid, role); toast(role === "staff" ? "Approved" : "Access removed"); } catch (e) { toast(e.message, true); } loadTeam(); });
   const ts = $("#tm-share"); if (ts) ts.onclick = () => shareText(`Join ${D.settings.shopName} on our shop app: ${location.origin + location.pathname}\nTap "Create an account", then tell me so I can approve you.`, "Pickle Jar app");
   const mo = $("#m-out"); if (mo) mo.onclick = signOut;
-  const ss = $("#st-save"); if (ss) ss.onclick = async () => { await PJ.put("setting", {...D.settings, shopName: $("#st-name").value.trim() || "The Pickle Jar", minMargin: num($("#st-mm").value), receiptFooter: $("#st-ft").value.trim(), categories: $("#st-cat").value.split(",").map(s => s.trim()).filter(Boolean), staffPayments: U.staffPay ?? !!D.settings.staffPayments}, PJ.SETTINGS_ID); toast("Settings saved"); };
+  const ss = $("#st-save"); if (ss) ss.onclick = async () => { await PJ.put("setting", {...D.settings, shopName: $("#st-name").value.trim() || "The Pickle Jar", minMargin: num($("#st-mm").value), receiptFooter: $("#st-ft").value.trim(), categories: $("#st-cat").value.split(",").map(s => s.trim()).filter(Boolean), staffPayments: U.staffPay ?? !!D.settings.staffPayments,
+    dailyGoal: num($("#st-goal").value) || 0, gcashQR: U.qr?.gcash ?? D.settings.gcashQR ?? "", mayaQR: U.qr?.maya ?? D.settings.mayaQR ?? ""}, PJ.SETTINGS_ID); U.qr = null; toast("Settings saved"); };
+  $$("[data-qr]").forEach(b => b.onchange = async e => { const f = e.target.files[0]; if (!f) return; try { U.qr = {...(U.qr || {}), [b.dataset.qr]: await compressPhoto(f, 720, .92)}; render(); toast("QR added — tap Save settings"); } catch (ex) { toast(ex.message, true); } });
   $$("[data-sp]").forEach(b => b.onclick = () => { U.staffPay = b.dataset.sp === "1"; $$("[data-sp]").forEach(y => y.setAttribute("aria-pressed", y === b)); });
   const fi = $("#im-file"); if (fi) fi.onchange = async e => {
     const f = e.target.files[0]; if (!f) return; let d;
