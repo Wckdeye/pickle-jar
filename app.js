@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -69,7 +69,7 @@ function toast(msg, bad) {
 const U = {
   tab: pref.get("tab", "home"), sub: null, period: "today",
   sellQ: "", sellCat: "", stockQ: "", stockF: "all", utQ: "", utPaid: false,
-  histQ: "", histMonth: today().slice(0, 7), expMonth: today().slice(0, 7), cntQ: "", counts: pref.get("counts", {}), preAll: false, cashMonth: today().slice(0, 7),
+  histQ: "", histMonth: today().slice(0, 7), expMonth: today().slice(0, 7), cntQ: "", counts: pref.get("counts", {}), newItems: pref.get("newItems", []), preAll: false, cashMonth: today().slice(0, 7),
   cart: pref.get("cart", null) || newCart(), offline: false
 };
 function newCart() { return {items: [], freebies: [], customer: "", phone: "", tendered: "", open: {}, disc: "", method: "Cash", paid: "", credit: false, notes: "", deposit: 0, depMethod: "", preorder: ""}; }
@@ -287,7 +287,8 @@ function homeScreen(D) {
 }
 function needsYou(D) {
   const A = [];
-  const pendCounts = D.counts.filter(c => c.status === "pending"); if (pendCounts.length) A.push({n: pendCounts.length, t: `Stock count${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", "), act: "review-counts"});
+  const pendCounts = D.counts.filter(c => c.status === "pending"); const newN = pendCounts.reduce((t, c) => t + (c.newItems || []).length, 0);
+  if (pendCounts.length) A.push({n: pendCounts.length, t: `Stock count${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", ") + (newN ? ` · ${newN} new item${newN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
   const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
   const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
   if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Short at closing this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
@@ -354,16 +355,22 @@ function countReviewSheet() {
   const D = PJ.derive(); const pend = D.counts.filter(c => c.status === "pending");
   if (!pend.length) return toast("No counts waiting");
   const c = pend[0];
-  const diffs = c.lines.filter(l => l.counted !== l.expected); const same = c.lines.length - diffs.length;
+  const diffs = c.lines.filter(l => l.counted !== l.expected); const same = c.lines.length - diffs.length; const NI = (c.newItems || []).map(n => ({...n}));
   openSheet(`Count by ${c.by}`, `<p class="note" style="margin-top:-6px">${fdate(c.date)} at ${ftime(c.at)} · ${c.lines.length} item${c.lines.length === 1 ? "" : "s"} counted · ${same} matched${c.note ? " · " + esc(c.note) : ""}</p>
     ${diffs.length ? `<div class="list">${diffs.map(l => { const p = D.P.get(l.pid); const d = l.counted - l.expected; return `<div class="li">${thumb(p)}<span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(pname(p, l.v))}</span><span class="s">App said ${l.expected} · counted ${l.counted}</span></span><span class="amt ${d < 0 ? "bad" : "good"}">${d > 0 ? "+" : ""}${d}</span></div>`; }).join("")}</div>`
       : `<div class="empty">Every count matched the app. Approving just records it.</div>`}
-    ${diffs.length && D.P ? `<p class="note">Approving adds ${diffs.length} stock adjustment${diffs.length === 1 ? "" : "s"}. Missing items cost about <b>${peso(diffs.reduce((t, l) => t + Math.min(0, l.counted - l.expected) * -(+D.P.get(l.pid)?.cost || 0), 0))}</b>.</p>` : ""}
+    ${diffs.length && D.P ? `<p class="note">Approving adds ${diffs.length} stock adjustment${diffs.length === 1 ? "" : "s"}.${(() => { const m = diffs.reduce((t, l) => t + Math.min(0, l.counted - l.expected) * -(+D.P.get(l.pid)?.cost || 0), 0); return m > 0 ? ` Missing items cost about <b>${peso(m)}</b>.` : ""; })()}</p>` : ""}
+    ${NI.length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">New items — add your cost</h2></div><div class="list">${NI.map((n, i) => `<div class="li" style="align-items:flex-start">${n.photo ? `<span class="thumb"><img src="${esc(n.photo)}" alt=""></span>` : `<span class="thumb">${esc(initials(n.name))}</span>`}<div class="grow"><div class="t" style="font-size:14.5px">${esc(n.name)} <span class="badge ok">${n.qty} counted</span></div>
+      <div class="two" style="margin-top:6px"><div class="field" style="margin:0"><label for="nc-${i}">Cost each</label><input class="in-text num" id="nc-${i}" data-nc="${i}" inputmode="decimal" placeholder="0"></div>
+      <div class="field" style="margin:0"><label for="np-${i}">Selling price</label><input class="in-text num" id="np-${i}" data-np="${i}" inputmode="decimal" value="${esc(n.price)}"></div></div></div></div>`).join("")}</div>` : ""}
+    <div class="err" id="cr-err"></div>
     <div class="btns" style="margin-top:12px"><button class="btn danger" id="cr-no">Reject</button><button class="btn primary" id="cr-ok">Approve</button></div>${pend.length > 1 ? `<p class="note" style="text-align:center">${pend.length - 1} more after this one</p>` : ""}`, b => {
     const done = async status => { const rec = PJ.get(c.id); const items = [{kind: "count", id: c.id, data: {...rec.data, status, reviewedBy: S.member.name || S.member.email, reviewedAt: new Date().toISOString()}}];
+      if (status === "approved") items.push(...await createNewItems(NI.map((n, i) => ({...n, cost: num($("#nc-" + i, b).value), price: num($("#np-" + i, b).value) || n.price})), c.by, c.date));
       if (status === "approved") for (const l of diffs) items.push({kind: "adjust", id: PJ.uuid(), data: {pid: l.pid, v: l.v, qty: l.counted - l.expected, reason: "Stock count", notes: `Counted ${l.counted} by ${c.by}`, date: c.date, by: S.member.name || S.member.email}});
       await PJ.putMany(items); closeSheet(true); toast(status === "approved" ? "Count approved — stock updated" : "Count rejected"); if (PJ.derive().counts.some(x => x.status === "pending")) countReviewSheet(); };
-    $("#cr-ok", b).onclick = () => done("approved"); $("#cr-no", b).onclick = () => done("rejected");
+    $("#cr-ok", b).onclick = () => { if (NI.some((n, i) => !num($("#nc-" + i, b).value)) && !$("#cr-ok", b).dataset.sure) { $("#cr-ok", b).dataset.sure = 1; return $("#cr-err", b).textContent = "Some new items have no cost yet. Tap Approve again to add them at ₱0 cost (you can fix it later)."; } done("approved"); };
+    $("#cr-no", b).onclick = () => done("rejected");
   });
 }
 function saleRow(s) {
@@ -1178,6 +1185,48 @@ function preorderSheet(e) {
 }
 
 /* ---- count stock (fast physical count) ---- */
+/* ---- new items found during a count (staff give name, price, quantity; the owner adds the cost) ---- */
+const countTotal = () => Object.keys(U.counts).length + U.newItems.length;
+function newItemSheet(idx) {
+  const D = PJ.derive(); const own = isOwner(); const it = idx != null ? {...U.newItems[idx]} : {name: "", brand: "", category: "", price: "", cost: "", qty: "", photo: ""};
+  const cats = [...new Set([...D.settings.categories, ...categories(D)])];
+  openSheet(idx != null ? "Edit new item" : "New item", `<p class="note" style="margin-top:-6px">${own ? "Not in the app yet? Add it here with its count." : "Not in the app yet? Add it here. The owner adds the cost when approving."}</p>
+    <div class="row" style="gap:12px;margin-bottom:10px"><label class="thumb" style="width:84px;height:84px;border-radius:16px;cursor:pointer;flex:none" id="ni-ph">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : ic("camera")}<input type="file" accept="image/*" capture="environment" id="ni-cam" hidden></label>
+      <label class="btn grow" style="cursor:pointer">${ic("camera")} ${it.photo ? "Retake photo" : "Take photo"}<input type="file" accept="image/*" capture="environment" id="ni-cam2" hidden></label></div>
+    <div class="field"><label for="ni-n">Name</label><input class="in-text" id="ni-n" value="${esc(it.name)}" placeholder="e.g. Selkirk Pro S1 balls (3-pack)"></div>
+    <div class="two"><div class="field"><label for="ni-b">Brand</label><input class="in-text" id="ni-b" value="${esc(it.brand)}"></div>
+      <div class="field"><label for="ni-c">Category</label><input class="in-text" id="ni-c" list="ni-cats" value="${esc(it.category)}"><datalist id="ni-cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></div></div>
+    <div class="two"><div class="field"><label for="ni-p">Selling price</label><input class="in-text num" id="ni-p" inputmode="decimal" value="${esc(it.price)}"></div>
+      <div class="field"><label for="ni-q">How many on the shelf</label><input class="in-text num" id="ni-q" inputmode="numeric" value="${esc(it.qty)}"></div></div>
+    ${own ? `<div class="field"><label for="ni-k">Cost each (landed)</label><input class="in-text num" id="ni-k" inputmode="decimal" value="${esc(it.cost)}"></div>` : ""}
+    <div class="err" id="ni-err"></div>
+    <button class="btn primary block" id="ni-ok">${idx != null ? "Save" : "Add to count"}</button>
+    ${idx != null ? `<button class="btn danger block" id="ni-del" style="margin-top:10px">Remove</button>` : ""}`, b => {
+    const onPhoto = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { it.photo = await compressPhoto(f); const box = $("#ni-ph", b); const inp = $("#ni-cam", b); box.innerHTML = `<img src="${esc(it.photo)}" alt="">`; box.appendChild(inp); } catch (ex) { toast(ex.message, true); } };
+    $("#ni-cam", b).onchange = onPhoto; $("#ni-cam2", b).onchange = onPhoto;
+    $("#ni-ok", b).onclick = () => {
+      const v = {...it, name: $("#ni-n", b).value.trim(), brand: $("#ni-b", b).value.trim(), category: $("#ni-c", b).value.trim(), price: r2(num($("#ni-p", b).value)), qty: Math.max(0, Math.round(num($("#ni-q", b).value))), ...(own ? {cost: r2(num($("#ni-k", b).value))} : {})};
+      if (!v.name) return $("#ni-err", b).textContent = "Give it a name.";
+      if (D.products.some(p => p.name.trim().toLowerCase() === v.name.toLowerCase())) return $("#ni-err", b).textContent = "That item is already in the app — count it in the list instead.";
+      if (!v.price) return $("#ni-err", b).textContent = "Add the selling price.";
+      if (!v.qty) return $("#ni-err", b).textContent = "How many are there?";
+      if (idx != null) U.newItems[idx] = v; else U.newItems.push(v);
+      pref.set("newItems", U.newItems); closeSheet(true); render(); };
+    if ($("#ni-del", b)) $("#ni-del", b).onclick = () => { U.newItems.splice(idx, 1); pref.set("newItems", U.newItems); closeSheet(true); render(); };
+  });
+}
+// turn approved new items into real products with their cost and opening stock
+async function createNewItems(items, by, date) {
+  const out = [];
+  for (const n of items) {
+    const id = PJ.uuid();
+    out.push({kind: "product", id, data: {name: n.name, brand: n.brand || "", category: n.category || "", model: "", sku: "", price: r2(n.price), low: 2, notes: "", photo: n.photo || "", variants: [], bundle: [], freebie: false, consign: false, consignor: ""}});
+    out.push({kind: "pcost", id: await PJ.uuidFrom("pcost:" + id), data: {pid: id, cost: r2(n.cost || 0)}});
+    out.push({kind: "adjust", id: PJ.uuid(), data: {pid: id, v: "", qty: n.qty, reason: "Stock count (new item)", notes: `Counted ${n.qty}${by ? " by " + by : ""}`, date: date || today(), by: S.member.name || S.member.email}});
+  }
+  return out;
+}
+
 function countScreen(D) {
   const own = isOwner(); const q = U.cntQ.trim().toLowerCase();
   const rows = [];
@@ -1189,11 +1238,14 @@ function countScreen(D) {
     else rows.push({p, v: ""});
   }
   const groups = new Map(); for (const r of rows) { const g = r.p.freebie ? "Freebie items" : r.p.consign ? "Consignment" : r.p.category || "Other"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
-  const changed = Object.keys(U.counts).length; const pend = D.counts.filter(c => c.status === "pending").length;
+  const changed = countTotal(); const pend = D.counts.filter(c => c.status === "pending").length;
   return `${subHead("Count stock")}
     ${own && pend ? `<button class="quick" data-act="review-counts" style="border-color:var(--warn)"><span><b>${pend} staff count${pend > 1 ? "s" : ""} to approve</b><span class="note" style="display:block">Check the differences, then approve or reject</span></span>${ic("chev")}</button>` : ""}
     <p class="note" style="margin:0">${own ? "Type or tap what's actually on the shelf. Only items you touch are saved." : "Count each shelf and tap + or type the number. Skip anything you didn't count. Your count goes to the owner to approve."}</p>
     <div class="search">${ic("search")}<input id="cnt-q" type="search" placeholder="Search" value="${esc(U.cntQ)}" autocomplete="off"></div>
+    <div class="card" style="padding:6px 12px"><div class="section-h" style="margin:6px 0"><h2 style="font-size:15px">New items</h2><button class="link" data-act="new-item">${ic("plus")} Add new item</button></div>
+      ${U.newItems.length ? `<div class="list">${U.newItems.map((n, i) => `<button class="li" data-ni="${i}" style="padding:8px 2px">${n.photo ? `<span class="thumb"><img src="${esc(n.photo)}" alt=""></span>` : `<span class="thumb">${esc(initials(n.name))}</span>`}<span class="grow"><span class="t ell" style="display:block;font-size:14.5px">${esc(n.name)}</span><span class="s">${peso(n.price)}${own && n.cost ? ` · cost ${peso(n.cost)}` : ""}${n.category ? " · " + esc(n.category) : ""}</span></span><span class="badge ok">${n.qty}</span></button>`).join("")}</div>`
+        : `<p class="note" style="margin:0 0 8px">Found something on the shelf that isn't in the app? Add it here with its price and count.</p>`}</div>
     ${rows.length ? [...groups].map(([g, rs]) => `<div class="group-h" style="margin-bottom:-8px">${esc(g)}</div><div class="card" style="padding:2px 12px"><div class="list">${rs.map(r => { const k = r.p.id + "|" + r.v; const cur = D.stockOf(r.p.id, (r.p.variants || []).length ? r.v : ""); const val = U.counts[k] ?? "";
       return `<div class="li" style="padding:8px 2px">${r.color ? `<span class="thumb" style="background:${esc(r.color)};color:#111">${esc(initials(r.v))}</span>` : thumb(r.p)}<span class="grow"><span class="t ell" style="display:block;font-size:14.5px">${esc(pname(r.p))}</span><span class="s">${r.v ? esc(r.v) : r.un ? "Unassigned" : esc(r.p.brand || "")}${own ? `${r.v || r.un || r.p.brand ? " · " : ""}app says ${cur}` : ""}</span></span>
         <div class="stepper big"><button data-cm1="${esc(k)}" aria-label="Less">−</button><input class="cnt" data-cnt="${esc(k)}" id="cnt-${esc(k.replace(/[^a-z0-9]/gi, ""))}" inputmode="numeric" placeholder="" value="${esc(val)}" aria-label="Count for ${esc(pname(r.p, r.v))}" style="border:0;background:none;color:inherit"><button data-cp1="${esc(k)}" aria-label="More">+</button></div></div>`; }).join("")}</div></div>`).join("")
@@ -1208,14 +1260,15 @@ async function saveCounts() {
     const i = k.indexOf("|"); const pid = k.slice(0, i), v = k.slice(i + 1); const p = D.P.get(pid); if (!p) continue;
     lines.push({pid, v, expected: D.stockOf(pid, (p.variants || []).length ? v : ""), counted: Math.max(0, Math.round(num(val)))});
   }
-  U.counts = {}; pref.set("counts", {});
-  if (!lines.length) return render();
+  const fresh = U.newItems.map(n => ({...n})); U.counts = {}; pref.set("counts", {}); U.newItems = []; pref.set("newItems", []);
+  if (!lines.length && !fresh.length) return render();
   if (own) {
     const items = lines.filter(l => l.counted !== l.expected).map(l => ({kind: "adjust", id: PJ.uuid(), data: {pid: l.pid, v: l.v, qty: l.counted - l.expected, reason: "Stock count", notes: `Counted ${l.counted}`, date: today(), by: S.member.name || S.member.email}}));
+    items.push(...await createNewItems(fresh, "", today()));
     if (items.length) await PJ.putMany(items);
-    toast(items.length ? `${items.length} count${items.length === 1 ? "" : "s"} updated` : "All counts matched");
+    toast(items.length ? `Stock updated${fresh.length ? ` · ${fresh.length} new item${fresh.length === 1 ? "" : "s"} added` : ""}` : "All counts matched");
   } else {
-    await PJ.put("count", {date: today(), at: new Date().toISOString(), lines, status: "pending", by: S.member.name || S.member.email, byId: S.user.id});
+    await PJ.put("count", {date: today(), at: new Date().toISOString(), lines, newItems: fresh.map(({cost, ...n}) => n), status: "pending", by: S.member.name || S.member.email, byId: S.user.id});
     toast("Count sent to the owner");
   }
   buzz([20, 40, 20]); U.sub = null; render();
@@ -1395,13 +1448,15 @@ function bind(D) {
   $$("[data-pre]").forEach(b => b.onclick = () => preorderSheet(D.preorders.find(p => p.id === b.dataset.pre)));
   const pa = $("#pre-all"); if (pa) pa.onclick = () => { U.preAll = !U.preAll; render(); };
   $$("[data-con]").forEach(b => b.onclick = () => consignorSheet(b.dataset.con));
-  const cntLabel = () => { const sv = $("#cnt-save"); const n = Object.keys(U.counts).length; if (sv) { sv.disabled = !n; sv.style.opacity = n ? "" : ".5"; sv.querySelector(".grow").textContent = n ? `${isOwner() ? "Save" : "Send"} ${n} count${n === 1 ? "" : "s"}` : "Count items to save"; } };
+  const cntLabel = () => { const sv = $("#cnt-save"); const n = countTotal(); if (sv) { sv.disabled = !n; sv.style.opacity = n ? "" : ".5"; sv.querySelector(".grow").textContent = n ? `${isOwner() ? "Save" : "Send"} ${n} count${n === 1 ? "" : "s"}` : "Count items to save"; } };
   const setCnt = (k, v, el) => { if (v === "" || v === null) delete U.counts[k]; else U.counts[k] = String(v); pref.set("counts", U.counts); if (el && el.value !== String(v ?? "")) el.value = v ?? ""; cntLabel(); };
   $$("[data-cnt]").forEach(b => b.oninput = () => setCnt(b.dataset.cnt, b.value.trim(), null));
   $$("[data-cp1]").forEach(b => b.onclick = () => { const k = b.dataset.cp1; const el = b.parentElement.querySelector("[data-cnt]"); setCnt(k, (+num(U.counts[k] ?? 0)) + 1, el); buzz(8); });
   $$("[data-cm1]").forEach(b => b.onclick = () => { const k = b.dataset.cm1; const el = b.parentElement.querySelector("[data-cnt]"); const v = +num(U.counts[k] ?? 0); setCnt(k, v <= 0 ? 0 : v - 1, el); });
   const cq = $("#cnt-q"); if (cq) cq.oninput = e => { U.cntQ = e.target.value; render(); };
-  const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = Object.keys(U.counts).length; confirmSheet(isOwner() ? "Save counts?" : "Send count to the owner?", isOwner() ? `${n} item${n === 1 ? "" : "s"} will be set to the number you counted.` : `${n} item${n === 1 ? "" : "s"} counted. The owner approves it before stock changes.`, isOwner() ? "Save counts" : "Send", saveCounts); };
+  $$("[data-act=new-item]").forEach(b => b.onclick = () => newItemSheet(null));
+  $$("[data-ni]").forEach(b => b.onclick = () => newItemSheet(+b.dataset.ni));
+  const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = countTotal(); confirmSheet(isOwner() ? "Save counts?" : "Send count to the owner?", isOwner() ? `${n} item${n === 1 ? "" : "s"} will be set to the number you counted.` : `${n} item${n === 1 ? "" : "s"} counted. The owner approves it before stock changes.`, isOwner() ? "Save counts" : "Send", saveCounts); };
   $$("[data-act=review-counts]").forEach(b => b.onclick = () => countReviewSheet());
   $$("[data-act=review-utang]").forEach(b => b.onclick = () => utangApprovalSheet());
   const per = $("#period"); if (per) per.onchange = () => { U.period = per.value; render(); };
