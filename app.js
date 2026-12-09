@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.3.0";
+const VERSION = "3.4.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -668,7 +668,14 @@ function receiptSheet(s, fresh) {
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
     <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send receipt</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
-    ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}`, b => {
+    ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
+    ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
+    ${own && !fresh ? `<button class="link" id="rc-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete this sale completely</button>` : ""}`, b => {
+    $$("[data-delret]", b).forEach(x => x.onclick = () => confirmSheet("Delete this return?", "The return disappears: the items count as sold again and any refund or utang credit is undone.", "Delete return", async () => { await PJ.remove(x.dataset.delret); toast("Return deleted"); }, true));
+    if ($("#rc-del", b)) $("#rc-del", b).onclick = () => confirmSheet("Delete sale completely?", `Sale #${esc(s.no)} is removed as if it never happened: items go back into stock, and it leaves reports, cash and utang${(D.retBySale.get(s.id) || []).length ? ", together with its returns" : ""}. Use this for test or duplicate sales. For a real sale that went wrong, Void keeps a record.`, "Delete sale", async () => {
+      for (const rt of D.retBySale.get(s.id) || []) await PJ.remove(rt.id);
+      if (s.preorder && PJ.get(s.preorder)) await PJ.put("preorder", {...PJ.get(s.preorder).data, status: "arrived", saleId: ""}, s.preorder);
+      await PJ.remove(s.id); toast("Sale deleted"); }, true);
     if ($("#rc-ret", b)) $("#rc-ret", b).onclick = () => returnSheet(s);
     $("#rc-share", b).onclick = () => shareText(receiptText(s), "Receipt " + s.no);
     if ($("#rc-pay", b)) $("#rc-pay", b).onclick = () => { const c = D.customers.find(x => x.key === PJ.custKey(s.customer)); if (c) paymentSheet(c); };
@@ -772,7 +779,9 @@ function productSheet(pid) {
     ${p.notes ? `<p class="note">${esc(p.notes)}</p>` : ""}
     <div class="btns" style="margin-top:14px"><button class="btn primary" id="ps-sell">${ic("cart")} Sell</button>${own && !D.isKit(p) ? `<button class="btn" id="ps-adj">Adjust stock</button><button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : own ? `<button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : ""}</div>
     <div class="section-h" style="margin-top:18px"><h2 style="font-size:15px">History</h2></div>
-    ${mv.length ? `<div class="list">${mv.map(x => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-weight:600;font-size:14px">${esc(x.what)}${x.v ? ` <span class="muted">(${esc(x.v)})</span>` : ""}</span><span class="s" style="display:block">${fdate(x.date)}${x.sub ? " · " + esc(x.sub) : ""}</span></span><span class="amt ${x.qty > 0 ? "good" : ""}">${x.qty > 0 ? "+" : ""}${x.qty}</span></div>`).join("")}</div>` : `<div class="note">No stock movements yet.</div>`}`, b => {
+    ${mv.length ? `<div class="list">${mv.map(x => `<div class="li" style="padding:8px 2px" ${x.kind === "sale" || x.kind === "return" ? `data-mvsale="${esc(x.kind === "sale" ? x.ref : (D.returns.find(r => r.id === x.ref)?.saleId || ""))}" role="button"` : ""}><span class="grow"><span class="t" style="font-weight:600;font-size:14px">${esc(x.what)}${x.v ? ` <span class="muted">(${esc(x.v)})</span>` : ""}</span><span class="s" style="display:block">${fdate(x.date)}${x.sub ? " · " + esc(x.sub) : ""}</span></span><span class="amt ${x.qty > 0 ? "good" : ""}">${x.qty > 0 ? "+" : ""}${x.qty}</span>${own && x.kind === "adjust" ? `<button class="x" data-deladj="${x.ref}" aria-label="Delete this adjustment" style="margin-left:6px">${ic("x")}</button>` : ""}</div>`).join("")}</div>` : `<div class="note">No stock movements yet.</div>`}`, b => {
+    $$("[data-deladj]", b).forEach(x => x.onclick = () => confirmSheet("Delete this stock change?", "The count or adjustment is removed and the stock number goes back to what it was before it.", "Delete", async () => { await PJ.remove(x.dataset.deladj); toast("Stock change deleted"); productSheet(p.id); }, true));
+    $$("[data-mvsale]", b).forEach(x => x.onclick = () => { const sl = PJ.derive().allSales.find(y => y.id === x.dataset.mvsale); if (sl) receiptSheet(sl); });
     $("#ps-sell", b).onclick = () => { closeSheet(true); const go = v => { addToCart(p.id, v); U.tab = "sell"; U.sub = null; pref.set("tab", "sell"); render(); toast("Added to sale"); };
       if ((p.variants || []).length) pickVariant(p, go); else go(""); };
     if ($("#ps-adj", b)) $("#ps-adj", b).onclick = () => adjustSheet(p);
@@ -954,7 +963,9 @@ function customerEditSheet(c) {
     ${isNew ? `<div class="field"><label for="ce-nm">Name</label><input class="in-text" id="ce-nm" autocomplete="off"></div>` : `<p class="note" style="margin-top:-6px">${esc(c.name)}</p>`}
     <div class="field"><label for="ce-ph">Phone</label><input class="in-text" id="ce-ph" type="tel" inputmode="tel" value="${esc(c?.phone || "")}" placeholder="09xx xxx xxxx"></div>
     <div class="field"><label for="ce-no">Note</label><input class="in-text" id="ce-no" value="${esc(c?.rec?.notes || "")}" placeholder="e.g. plays Tue/Thu at OG, prefers GCash"></div>
-    <div class="err" id="ce-er"></div><button class="btn primary block" id="ce-sv">Save</button>`, b => {
+    <div class="err" id="ce-er"></div><button class="btn primary block" id="ce-sv">Save</button>
+    ${!isNew && isOwner() && c.rec && !c.sales.length && !c.payments.length ? `<button class="btn danger block" id="ce-dl" style="margin-top:10px">Delete customer</button>` : ""}`, b => {
+    if ($("#ce-dl", b)) $("#ce-dl", b).onclick = async () => { await PJ.remove(c.rec.id); closeSheet(true); toast("Customer deleted"); render(); };
     $("#ce-sv", b).onclick = async () => {
       const name = isNew ? $("#ce-nm", b).value.trim() : c.name; if (!name) return $("#ce-er", b).textContent = "Enter a name.";
       const D = PJ.derive(); const ex = D.customers.find(x => x.key === PJ.custKey(name));
@@ -1211,9 +1222,9 @@ function preorderSheet(e) {
     <div class="err" id="pr-err"></div>
     <button class="btn primary block" id="pr-save">${isNew ? "Save pre-order" : "Save changes"}</button>
     ${!isNew ? `<div class="btns" style="margin-top:10px">${p.status === "open" ? `<button class="btn" id="pr-arr">Mark arrived</button>` : ""}<button class="btn primary" id="pr-ring">${ic("cart")} Ring up pickup</button></div>
-      <button class="btn danger block" id="pr-can" style="margin-top:10px">Cancel pre-order</button>` : ""}`
+      <button class="btn danger block" id="pr-can" style="margin-top:10px">Cancel pre-order</button>` : ""}${!isNew && isOwner() ? `<button class="link" id="pr-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete pre-order completely</button>` : ""}`
     : `<div class="card" style="background:var(--surface-2)"><div class="t">${esc(p.item)}${p.details ? " · " + esc(p.details) : ""}</div><div class="note">${esc(p.customer)} · ${fdate(p.date)} · ${PRE_ST[p.status]?.[0]}${p.cancelNote ? " · " + esc(p.cancelNote) : ""}</div></div>
-       ${p.status === "cancelled" ? `<button class="btn block" id="pr-reopen" style="margin-top:10px">Reopen</button>` : ""}`;
+       ${p.status === "cancelled" ? `<button class="btn block" id="pr-reopen" style="margin-top:10px">Reopen</button>` : ""}${isOwner() ? `<button class="link" id="pr-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete pre-order completely</button>` : ""}`;
   openSheet(isNew ? "New pre-order" : "Pre-order", body(), b => {
     const read = () => { if (!$("#pr-c", b)) return; p.customer = $("#pr-c", b).value.trim(); p.item = $("#pr-i", b).value.trim(); p.details = $("#pr-d2", b).value.trim();
       p.qty = Math.max(1, Math.round(num($("#pr-q", b).value) || 1)); p.price = r2(num($("#pr-p", b).value)); p.deposit = r2(num($("#pr-dp", b).value)); p.notes = $("#pr-n", b).value.trim(); };
@@ -1236,6 +1247,7 @@ function preorderSheet(e) {
       else { const snap = {...p}; closeSheet(true); toast("Add the item to stock first if it isn't listed yet"); productPicker("Which item arrived?", (pid, v) => { p.pid = pid; p.v = v; go(pid, v); }, () => preorderSheet({...e, ...snap})); } };
     if ($("#pr-can", b)) $("#pr-can", b).onclick = () => confirmSheet("Cancel pre-order?", `${p.deposit ? `Give back the ${peso(p.deposit)} deposit if you're refunding it. ` : ""}This drops it from your open pre-orders.`, "Cancel pre-order", async () => { await save({status: "cancelled", cancelledAt: today()}); toast("Pre-order cancelled"); }, true);
     if ($("#pr-reopen", b)) $("#pr-reopen", b).onclick = async () => { await save({status: "open"}); closeSheet(); toast("Reopened"); };
+    if ($("#pr-del", b)) $("#pr-del", b).onclick = () => confirmSheet("Delete pre-order?", "It's removed completely, including its deposit from the cash balances. Use this for test entries; use Cancel for real ones.", "Delete", async () => { await PJ.remove(e.id); toast("Pre-order deleted"); }, true);
   });
 }
 
