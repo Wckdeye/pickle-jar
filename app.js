@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "2.1.0";
+const VERSION = "3.0.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -26,6 +26,7 @@ const shiftMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const 
 const lastDay = ym => { const [y, m] = ym.split("-").map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
 const initials = s => String(s || "?").replace(/[^A-Za-z0-9 ]/g, "").split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
 const isOwner = () => S.member?.role === "owner";
+const canTakePayments = () => isOwner() || !!PJ.derive().settings.staffPayments;
 const pname = (p, v) => p ? p.name + (p.model ? " " + p.model : "") + (v ? " — " + v : "") : "Deleted item";
 const METHODS = ["Cash", "GCash", "Maya", "Bank transfer"];
 const VCOLORS = ["#C5F03C", "#E7B65E", "#7FB2FF", "#FF8FB1", "#71E0A3", "#C59BFF", "#FF9F5A", "#5FD9E8"];
@@ -71,7 +72,7 @@ const U = {
   histQ: "", histMonth: today().slice(0, 7), expMonth: today().slice(0, 7), cntQ: "", counts: pref.get("counts", {}), preAll: false, cashMonth: today().slice(0, 7),
   cart: pref.get("cart", null) || newCart(), offline: false
 };
-function newCart() { return {items: [], freebies: [], customer: "", phone: "", disc: "", method: "Cash", paid: "", credit: false, notes: "", deposit: 0, depMethod: "", preorder: ""}; }
+function newCart() { return {items: [], freebies: [], customer: "", phone: "", tendered: "", open: {}, disc: "", method: "Cash", paid: "", credit: false, notes: "", deposit: 0, depMethod: "", preorder: ""}; }
 const saveCart = () => pref.set("cart", U.cart);
 
 /* ================= sheets ================= */
@@ -221,14 +222,15 @@ function render() {
   if (!booted) return;
   if (!S.user) return authScreen();
   if (!["owner", "staff"].includes(S.member?.role)) return pendingScreen();
-  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "count", "cash"].includes(U.sub)) U.sub = null;
+  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash"].includes(U.sub)) U.sub = null;
   const D = PJ.derive();
   const tabs = [["home", "Home", "home"], ["stock", "Stock", "box"], ["sell", "Sell", "cart"], ["utang", "Utang", "hand"], ["more", "More", "more"]];
   const cartN = U.cart.items.reduce((t, i) => t + i.qty, 0);
   document.body.className = U.tab === "sell" && cartN && !U.sub ? "has-cart" : "";
   const y = window.scrollY;
   keepFocus(() => {
-    app.innerHTML = `${header(D)}<main class="stack" id="main">${screen(D)}</main>
+    const off = U.offline || navigator.onLine === false || S.sync.state === "offline";
+    app.innerHTML = `${header(D)}<main class="stack" id="main">${off ? `<div class="offline">You're offline. Sales are saved on this phone and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
       ${U.tab === "sell" && cartN && !U.sub ? `<button class="cartbar" id="cartbar">${ic("cart")}<span class="grow" style="text-align:left">${cartN} item${cartN > 1 ? "s" : ""} · Review sale</span><span class="amt">${peso(cartTotals(D).total)}</span></button>` : ""}
       <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}>${k === "sell" ? `<span class="pill">${ic(i)}</span>` : ic(i)}${l}</button>`).join("")}</div></nav>`;
   });
@@ -277,52 +279,92 @@ function periodRange(p) {
   return [null, null];
 }
 function homeScreen(D) {
-  const own = isOwner(); const [f, t] = periodRange(U.period); const r = PJ.report(f, t);
-  const low = D.products.filter(p => { const q = D.stockOf(p.id); return q <= (+p.low || 0); }).sort((a, b) => D.stockOf(a.id) - D.stockOf(b.id));
-  const recent = D.allSales.slice(0, 6);
-  const methods = Object.entries(r.byMethod).sort((a, b) => b[1] - a[1]);
+  const own = isOwner();
   if (!D.products.length) return `<div class="card" style="padding:22px"><div class="eyebrow">Welcome</div><h2 style="font-size:24px;margin:6px 0 8px">Let's stock the shelves</h2>
     <p class="note" style="font-size:14px">${own ? "Add your products, then count what's on the shelves under More › Count stock. Snap a photo of each one as you go." : "The owner hasn't added products yet. Check back once they have."}</p>
     ${own ? `<div class="btns" style="margin-top:14px"><button class="btn primary" data-act="new-product">${ic("plus")} Add product</button></div>` : ""}</div>`;
+  return own ? ownerHome(D) : staffHome(D);
+}
+function needsYou(D) {
+  const A = [];
+  const pendCounts = D.counts.filter(c => c.status === "pending"); if (pendCounts.length) A.push({n: pendCounts.length, t: `Stock count${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", "), act: "review-counts"});
+  const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
+  const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
+  if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Short at closing this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
+  const arrived = D.preorders.filter(p => p.status === "arrived"); if (arrived.length) A.push({n: arrived.length, cls: "ok", t: "Pre-orders ready for pickup", s: arrived.map(p => p.customer).join(", "), go: "preorders"});
+  const low = D.products.filter(p => !D.isKit(p) && D.stockOf(p.id) <= (+p.low || 0)); if (low.length) A.push({n: low.length, t: "Items running low", s: low.slice(0, 4).map(p => pname(p)).join(", ") + (low.length > 4 ? "…" : ""), stockf: "low"});
+  if (D.consignDue > 0) A.push({n: "₱", t: `${peso(D.consignDue)} owed to consignors`, s: D.consignors.filter(c => c.due > 0).map(c => c.name).join(", "), go: "consign"});
+  if (!D.capital.hasOpening) A.push({n: "!", t: "Set your starting cash balances", s: "So the end-of-day count lines up", go: "cash"});
+  return A;
+}
+function ownerHome(D) {
+  const [f, t] = periodRange(U.period); const r = PJ.report(f, t); const A = needsYou(D);
+  const closedToday = D.closings.find(c => c.date === today());
   return `
-  <div class="chips" role="group" aria-label="Period">${PERIODS.map(([k, l]) => `<button class="chip" data-period="${k}" aria-pressed="${U.period === k}">${l}</button>`).join("")}</div>
   <section class="hero">
-    <div class="eyebrow">Sales · ${esc(PERIODS.find(p => p[0] === U.period)[1])}</div>
+    <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="big">${peso(r.sales)}</div>
-    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}${r.discounts ? ` · ${peso(r.discounts)} discounts` : ""}</div>
-    <div class="kpis">${own ? `
-      <div><div class="eyebrow">Gross profit</div><div class="v gold">${peso(r.gross)}</div></div>
+    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}${r.returns ? ` · ${peso(r.returns)} returned` : ""}</div>
+    <div class="kpis"><div><div class="eyebrow">Gross profit</div><div class="v gold">${peso(r.gross)}</div></div>
       <div><div class="eyebrow">Expenses</div><div class="v">${peso(r.expenses)}</div></div>
-      <div><div class="eyebrow">Net profit</div><div class="v ${r.net < 0 ? "bad" : "good"}">${peso(r.net)}</div></div>` : `
-      <div><div class="eyebrow">Money in</div><div class="v">${peso(r.moneyIn)}</div></div>
-      <div><div class="eyebrow">New utang</div><div class="v warn">${peso(r.credit)}</div></div>
-      <div><div class="eyebrow">Items</div><div class="v">${r.units}</div></div>`}
-    </div>
+      <div><div class="eyebrow">Net</div><div class="v ${r.net < 0 ? "bad" : "good"}">${peso(r.net)}</div></div></div>
   </section>
-  ${(() => { const closedToday = D.closings.find(c => c.date === today());
-    return own ? `<section class="card"><div class="section-h"><h2>Cash on hand</h2><button class="link" data-go="cash">Open</button></div>
-      <div class="row"><span class="num grow" style="font-size:24px;font-weight:600">${peso(D.cashTotal)}</span>${closedToday ? `<span class="badge ok">Closed today</span>` : ""}</div>
-      <div class="note" style="margin-top:2px">${PJ.ACCTS.map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(" · ")}</div>
-      ${!D.capital.hasOpening ? `<div class="note warn" style="margin-top:6px">Set your starting balances under Cash &amp; money.</div>` : ""}
-      ${closedToday ? "" : `<button class="btn block" data-act="close-day" style="margin-top:10px">${ic("receipt")} Close the day</button>`}</section>`
-    : `<section class="card"><div class="row"><span class="grow"><b>End of day</b><div class="note">${closedToday ? `Closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count the drawer before going home."}</div></span>${closedToday ? `<span class="badge ok">Done</span>` : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>`; })()}
-  <section class="card"><div class="section-h"><h2>Money in</h2><span class="amt">${peso(r.moneyIn)}</span></div>
-    ${methods.length ? `<div class="list">${methods.map(([m, a]) => `<div class="li" style="padding:8px 2px"><span class="grow">${esc(m)}</span><span class="amt">${peso(a)}</span></div>`).join("")}</div>` : `<div class="note">No money received in this period.</div>`}
-    <div class="sep"></div>
-    <div class="row"><span class="grow note" style="font-size:13.5px">Utang collected: <b class="num" style="color:var(--ink)">${peso(r.collected)}</b></span><span class="note" style="font-size:13.5px">New utang: <b class="num warn">${peso(r.credit)}</b></span></div>
-    <button class="li" data-tab="utang" style="padding-top:12px"><span class="grow"><span class="t">Total utang owed to the shop</span></span><span class="amt warn">${peso(D.utang)}</span>${ic("chev")}</button>
-  </section>
-  ${own ? `<section class="card"><div class="section-h"><h2>Inventory</h2><button class="link" data-tab="stock">Open stock</button></div>
-    <div class="kpis" style="margin:0;padding:0;border:0"><div><div class="eyebrow">Units</div><div class="v">${D.inv.units}</div></div>
-    <div><div class="eyebrow">At cost</div><div class="v">${peso(Math.round(D.inv.valueCost))}</div></div>
-    <div><div class="eyebrow">At price</div><div class="v">${peso(Math.round(D.inv.valueRetail))}</div></div></div>
-    ${r.sales ? `<div class="sep"></div><div class="row"><span class="grow note" style="font-size:13.5px">Average margin this period</span><span class="amt ${r.margin < D.settings.minMargin ? "warn" : "gold"}">${r.margin.toFixed(1)}%</span></div>` : ""}</section>` : ""}
-  ${low.length ? `<section class="card"><div class="section-h"><h2>Restock soon</h2><button class="link" data-stockf="low">See all ${low.length}</button></div><div class="list">
-    ${low.slice(0, 5).map(p => { const q = D.stockOf(p.id); return `<button class="li" data-product="${p.id}">${thumb(p)}<span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span><span class="s">Alert at ${+p.low || 0}</span></span><span class="badge ${q <= 0 ? "out" : "low"}">${q <= 0 ? "Out" : q + " left"}</span></button>`; }).join("")}</div></section>` : ""}
+  ${A.length ? `<section class="card" style="padding:4px 14px"><div class="section-h" style="margin:10px 0 2px"><h2>Needs you</h2></div>${A.map(a => `<button class="alert" ${a.act ? `data-act="${a.act}"` : a.go ? `data-go="${a.go}"` : `data-stockf="${a.stockf}"`}><span class="dotn ${a.cls || ""}">${a.n}</span><span class="grow"><span class="t" style="display:block;font-weight:700">${esc(a.t)}</span><span class="s ell" style="display:block">${esc(a.s)}</span></span>${ic("chev")}</button>`).join("")}</section>` : ""}
+  <button class="quick" data-go="cash"><span><span class="eyebrow">Cash on hand</span><span class="num" style="display:block;font-size:22px;font-weight:700">${peso(D.cashTotal)}</span>
+    <span class="note">${PJ.ACCTS.filter(a => D.balances[a]).map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(" · ") || "No balances yet"}</span></span>
+    ${closedToday ? `<span class="badge ok">Closed today</span>` : `<span class="btn" data-act="close-day" style="min-height:40px">Close day</span>`}</button>
+  <div class="two"><button class="quick" data-tab="utang"><span><span class="eyebrow">Utang owed</span><span class="num warn" style="display:block;font-size:18px;font-weight:700">${peso(D.utang)}</span></span></button>
+    <button class="quick" data-tab="stock"><span><span class="eyebrow">Stock at cost</span><span class="num" style="display:block;font-size:18px;font-weight:700">${peso(Math.round(D.inv.valueCost))}</span></span></button></div>
   ${r.top.length ? `<section class="card"><div class="section-h"><h2>Best sellers</h2></div><div class="list">
-    ${r.top.slice(0, 5).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold${own ? ` · ${peso(e.profit)} profit` : ""}</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}
+    ${r.top.slice(0, 3).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold · ${peso(e.profit)} profit</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}
   <section class="card"><div class="section-h"><h2>Latest sales</h2><button class="link" data-go="sales">All sales</button></div>
-    ${recent.length ? `<div class="list">${recent.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet. Tap <b>Sell</b> to make the first one.</div>`}</section>`;
+    ${D.allSales.length ? `<div class="list">${D.allSales.slice(0, 4).map(saleRow).join("")}</div>` : `<div class="empty">No sales yet.</div>`}</section>`;
+}
+function staffHome(D) {
+  const t = today(); const r = PJ.report(t, t); const closedToday = D.closings.find(c => c.date === t);
+  const mine = D.allSales.filter(s => s.date === t).slice(0, 5);
+  const arrived = D.preorders.filter(p => p.status === "arrived");
+  const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
+  const pendCount = D.counts.find(c => c.status === "pending" && c.byId === S.user.id);
+  return `
+  <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
+  <section class="hero"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
+    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}</div>
+    <div class="kpis">${PJ.ACCTS.slice(0, 3).map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v">${peso(r.byMethod[a] || 0)}</div></div>`).join("")}</div></section>
+  ${declined.length ? `<section class="card" style="border-color:var(--bad)"><b class="bad">Utang not approved — collect payment</b><div class="list">${declined.map(saleRow).join("")}</div></section>` : ""}
+  ${arrived.length ? `<section class="card"><div class="section-h"><h2>Ready for pickup</h2><button class="link" data-go="preorders">Pre-orders</button></div><div class="list">${arrived.map(p => `<button class="li" data-pre="${p.id}"><span class="thumb" style="font-size:13px">${esc(initials(p.customer))}</span><span class="grow"><span class="t ell" style="display:block">${esc(p.customer)} · ${esc(p.item)}</span><span class="s">${p.deposit ? peso(p.deposit) + " deposit paid" : "No deposit"}</span></span>${ic("chev")}</button>`).join("")}</div></section>` : ""}
+  ${pendCount ? `<div class="note" style="text-align:center">Your count from ${ftime(pendCount.at)} is waiting for the owner's approval.</div>` : ""}
+  <section class="card"><div class="row"><span class="grow"><b>End of day</b><div class="note">${closedToday ? `Closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count the drawer before going home."}</div></span>${closedToday ? `<span class="badge ok">Done</span>` : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>
+  <section class="card"><div class="section-h"><h2>Today's sales</h2><button class="link" data-go="sales">All</button></div>
+    ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section>`;
+}
+function utangApprovalSheet() {
+  const D = PJ.derive(); const list = D.sales.filter(s => s.utangApproval === "pending");
+  if (!list.length) return toast("Nothing waiting");
+  openSheet("Utang to approve", `<p class="note" style="margin-top:-6px">Staff sold these on utang. The items already left the shop; approving confirms you're OK with the credit.</p>
+    <div class="list">${list.map(s => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="t" style="display:block">${esc(s.customer)} · <span class="warn num">${peso(s.total - s.paid)}</span> on utang</span>
+      <span class="s" style="display:block">#${esc(s.no)} · ${fdate(s.date)} · by ${esc(s.by)} · ${esc(s.items.map(i => i.qty + "× " + i.name).join(", "))}</span>
+      <span class="btns" style="margin-top:8px"><button class="btn" data-ud="${s.id}">Decline</button><button class="btn primary" data-ua="${s.id}">Approve</button></span></span></div>`).join("")}</div>`, b => {
+    const setA = async (id, v) => { const rec = PJ.get(id); await PJ.put("sale", {...rec.data, utangApproval: v, utangBy: S.member.name || S.member.email, utangAt: new Date().toISOString()}, id); toast(v === "approved" ? "Approved" : "Declined — staff will be asked to collect"); utangApprovalSheet(); };
+    $$("[data-ua]", b).forEach(x => x.onclick = () => setA(x.dataset.ua, "approved"));
+    $$("[data-ud]", b).forEach(x => x.onclick = () => setA(x.dataset.ud, "declined"));
+  });
+}
+function countReviewSheet() {
+  const D = PJ.derive(); const pend = D.counts.filter(c => c.status === "pending");
+  if (!pend.length) return toast("No counts waiting");
+  const c = pend[0];
+  const diffs = c.lines.filter(l => l.counted !== l.expected); const same = c.lines.length - diffs.length;
+  openSheet(`Count by ${c.by}`, `<p class="note" style="margin-top:-6px">${fdate(c.date)} at ${ftime(c.at)} · ${c.lines.length} item${c.lines.length === 1 ? "" : "s"} counted · ${same} matched${c.note ? " · " + esc(c.note) : ""}</p>
+    ${diffs.length ? `<div class="list">${diffs.map(l => { const p = D.P.get(l.pid); const d = l.counted - l.expected; return `<div class="li">${thumb(p)}<span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(pname(p, l.v))}</span><span class="s">App said ${l.expected} · counted ${l.counted}</span></span><span class="amt ${d < 0 ? "bad" : "good"}">${d > 0 ? "+" : ""}${d}</span></div>`; }).join("")}</div>`
+      : `<div class="empty">Every count matched the app. Approving just records it.</div>`}
+    ${diffs.length && D.P ? `<p class="note">Approving adds ${diffs.length} stock adjustment${diffs.length === 1 ? "" : "s"}. Missing items cost about <b>${peso(diffs.reduce((t, l) => t + Math.min(0, l.counted - l.expected) * -(+D.P.get(l.pid)?.cost || 0), 0))}</b>.</p>` : ""}
+    <div class="btns" style="margin-top:12px"><button class="btn danger" id="cr-no">Reject</button><button class="btn primary" id="cr-ok">Approve</button></div>${pend.length > 1 ? `<p class="note" style="text-align:center">${pend.length - 1} more after this one</p>` : ""}`, b => {
+    const done = async status => { const rec = PJ.get(c.id); const items = [{kind: "count", id: c.id, data: {...rec.data, status, reviewedBy: S.member.name || S.member.email, reviewedAt: new Date().toISOString()}}];
+      if (status === "approved") for (const l of diffs) items.push({kind: "adjust", id: PJ.uuid(), data: {pid: l.pid, v: l.v, qty: l.counted - l.expected, reason: "Stock count", notes: `Counted ${l.counted} by ${c.by}`, date: c.date, by: S.member.name || S.member.email}});
+      await PJ.putMany(items); closeSheet(true); toast(status === "approved" ? "Count approved — stock updated" : "Count rejected"); if (PJ.derive().counts.some(x => x.status === "pending")) countReviewSheet(); };
+    $("#cr-ok", b).onclick = () => done("approved"); $("#cr-no", b).onclick = () => done("rejected");
+  });
 }
 function saleRow(s) {
   const left = PJ.derive().saleLeft.get(s.id) || 0;
@@ -341,9 +383,10 @@ function thumb(p) {
 function categories(D) { const s = new Set(D.products.filter(p => !p.freebie).map(p => p.category).filter(Boolean)); return [...s].sort(); }
 function sellScreen(D) {
   const cats = categories(D);
-  return `<div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search paddles, balls, bags…" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
-    ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${esc(c)}</button>`).join("")}</div>` : ""}
-    <div id="sell-res">${sellResults(D)}</div>`;
+  return `<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
+    ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${esc(c)}</button>`).join("")}</div>` : ""}</div>
+    <div id="sell-res">${sellResults(D)}</div>
+    <p class="note" style="text-align:center;margin:0">Tap to add · hold for details</p>`;
 }
 function sellResults(D) {
   const q = U.sellQ.trim().toLowerCase();
@@ -353,7 +396,7 @@ function sellResults(D) {
   items.sort((a, b) => (D.stockOf(b.id) > 0) - (D.stockOf(a.id) > 0));
   return `<div class="pgrid">${items.map(p => {
     const q = D.stockOf(p.id); const inCart = U.cart.items.filter(i => i.pid === p.id).reduce((t, i) => t + i.qty, 0);
-    return `<button class="pcard" data-add="${p.id}">${inCart ? `<span class="incart">${inCart}</span>` : ""}
+    return `<button class="pcard ${q <= 0 ? "out" : ""}" data-add="${p.id}" aria-label="Add ${esc(pname(p))}">${inCart ? `<span class="incart">${inCart}</span>` : ""}
       <span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : esc(initials(p.brand || p.name))}</span>
       <span class="nm">${esc(pname(p))}</span>
       ${(p.variants || []).length ? `<span>${p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${D.stockOf(p.id, v.name)}</span>`).join("")}</span>` : ""}
@@ -379,10 +422,11 @@ function cartTotals(D) {
   for (const i of c.freebies) fc += i.qty * (+D.P.get(i.pid)?.cost || 0);
   const disc = Math.min(num(c.disc), sub); const total = r2(sub - disc);
   const dep = r2(Math.min(+c.deposit || 0, total)); const left = r2(total - dep);
-  const paid = dep + (c.credit ? 0 : c.paid === "" ? left : Math.min(num(c.paid), left));
+  const paid = dep + (c.credit ? Math.min(num(c.paid), left) : left);
   return {sub: r2(sub), disc: r2(disc), total, dep, paid: r2(paid), owe: r2(total - paid), cogs: r2(cogs), fc: r2(fc), profit: r2(total - cogs - fc)};
 }
-const doneLabel = t => `${t.owe > 0 ? "Save sale + utang" : "Complete sale"} · ${peso(t.total)}`;
+const doneLabel = t => `${t.owe > 0 ? "Save with utang" : "Complete sale"} · ${peso(r2(t.total - t.dep))}`;
+const buzz = (ms = 12) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 function coTotals(t, c, own) {
   return `<span class="muted">Subtotal</span><span class="amt">${peso(t.sub)}</span>
         ${t.disc ? `<span class="muted">Discount</span><span class="amt">−${peso(t.disc)}</span>` : ""}
@@ -394,61 +438,84 @@ function coTotals(t, c, own) {
         ${own ? `<span class="muted">Profit</span><span class="amt ${t.profit < 0 ? "bad" : "gold"}">${peso(t.profit)}</span>` : ""}`;
 }
 function checkoutSheet() {
-  const D = PJ.derive();
-  openSheet("Review sale", `<div id="co"></div>`, b => {
+  const own = isOwner();
+  openSheet("Checkout", `<div id="co"></div>`, b => {
     const co = $("#co", b);
     const draw = () => keepFocus(() => {
-      const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); const own = isOwner(); delete c._override;
-      const custs = D.customers.map(x => x.name);
+      const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); delete c._override;
+      const custs = D.customers.map(x => x.name); const known = D.customers.find(x => x.key === PJ.custKey(c.customer));
+      const due = r2(t.total - t.dep); const ex = c.open || {};
+      const showCust = ex.cust || c.credit || !!c.customer; const showDisc = ex.disc || !!num(c.disc); const showNote = ex.note || !!c.notes;
+      const tender = num(c.tendered); const change = r2(tender - due);
+      const quick = [...new Set([due, Math.ceil(due / 100) * 100, Math.ceil(due / 500) * 500, Math.ceil(due / 1000) * 1000].filter(v => v >= due && v > 0))].slice(0, 4);
       co.innerHTML = `
       <div class="list">${c.items.map((i, k) => { const p = D.P.get(i.pid); const st = D.stockOf(i.pid, (p?.variants || []).length ? i.v : undefined);
         const m = num(i.price) ? (num(i.price) - (+p?.cost || 0)) / num(i.price) * 100 : 0;
-        return `<div class="li" style="align-items:flex-start">${thumb(p)}<div class="grow"><div class="t">${esc(pname(p, i.v))}</div>
-          <div class="row" style="margin-top:6px;gap:8px"><span class="muted" style="font-size:13px">₱</span><input class="in-text num" style="min-height:36px;padding:6px 10px;width:110px" id="pr-${k}" data-price="${k}" inputmode="decimal" value="${esc(i.price)}" aria-label="Price">
-          ${own && p ? `<span class="badge ${m < D.settings.minMargin ? "low" : "ok"}" id="mg-${k}">${m.toFixed(0)}%</span>` : ""}</div>
-          ${i.qty > st ? `<div class="s warn" style="margin-top:4px">Only ${Math.max(0, st)} in stock</div>` : ""}</div>
-          <div class="stepper"><button data-dec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
-      <div class="sep"></div>
-      <div class="section-h" style="margin:0 0 6px"><h2 style="font-size:15px">${ic("gift")} Freebies</h2><button class="link" id="add-free">+ Add freebie</button></div>
-      ${c.freebies.length ? `<div class="list">${c.freebies.map((i, k) => { const p = D.P.get(i.pid); return `<div class="li"><span class="grow t" style="font-weight:600">${esc(pname(p, i.v))}</span>${own ? `<span class="s">cost ${peso((+p?.cost || 0) * i.qty)}</span>` : ""}<div class="stepper"><button data-fdec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-finc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>` : `<div class="note">Free grip, edge tape… they come out of stock but not out of the price.</div>`}
-      <div class="sep"></div>
-      <div class="field"><label for="co-cust">Customer <span id="co-cl">${t.owe > 0 ? '<span class="warn">(needed for utang)</span>' : "(optional)"}</span></label>
-        <input class="in-text" id="co-cust" list="cust-list" value="${esc(c.customer)}" autocomplete="off" placeholder="Walk-in"><datalist id="cust-list">${custs.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
-      <div class="field" id="co-phw" ${c.customer.trim() && !D.customers.find(x => x.key === PJ.custKey(c.customer))?.phone ? "" : "hidden"}><label for="co-ph">Phone ${t.owe > 0 ? '<span class="warn">(for utang reminders)</span>' : "(optional)"}</label><input class="in-text" id="co-ph" type="tel" inputmode="tel" value="${esc(c.phone || "")}" placeholder="09xx xxx xxxx"></div>
-      <div class="two"><div class="field"><label for="co-disc">Discount</label><input class="in-text num" id="co-disc" inputmode="decimal" value="${esc(c.disc)}" placeholder="0"></div>
-        <div class="field"><label for="co-paid">Amount paid now</label><input class="in-text num" id="co-paid" inputmode="decimal" value="${esc(c.credit ? "0" : c.paid)}" placeholder="${r2(t.total - t.dep)}" ${c.credit ? "disabled" : ""}></div></div>
-      <div class="lbl" style="margin-bottom:6px">Paid by</div>
-      <div class="seg" style="margin-bottom:10px">${METHODS.map(m => `<button class="chip" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m}</button>`).join("")}<button class="chip" data-credit aria-pressed="${c.credit}">All utang</button></div>
-      <div class="field"><label for="co-notes">Note (optional)</label><input class="in-text" id="co-notes" value="${esc(c.notes)}" placeholder="e.g. reserved, delivery"></div>
-      <div class="card" style="background:var(--surface-2)"><div class="totals" id="co-tot">${coTotals(t, c, own)}</div></div>
-      <div class="err" id="co-err" style="margin:8px 0"></div>
-      <div class="btns"><button class="btn" id="co-clear">Clear</button><button class="btn primary" id="co-done" style="flex:2">${doneLabel(t)}</button></div>`;
+        return `<div class="li co-line">${thumb(p)}<div class="grow"><div class="t ell">${esc(pname(p, i.v))}</div>
+          <div class="row" style="gap:6px;margin-top:4px"><span class="muted" style="font-size:13px">₱</span><input class="in-text num co-price" id="pr-${k}" data-price="${k}" inputmode="decimal" value="${esc(i.price)}" aria-label="Price">
+          ${own && p && !p.consign ? `<span class="badge ${m < D.settings.minMargin ? "low" : "ok"}" id="mg-${k}">${m.toFixed(0)}%</span>` : ""}
+          ${i.qty > st ? `<span class="badge out">${Math.max(0, st)} in stock</span>` : ""}</div></div>
+          <div class="stepper big"><button data-dec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
+      ${c.freebies.length ? `<div class="list">${c.freebies.map((i, k) => { const p = D.P.get(i.pid); return `<div class="li co-line"><span class="thumb">${ic("gift")}</span><span class="grow"><span class="t">Free: ${esc(pname(p, i.v))}</span></span><div class="stepper big"><button data-fdec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-finc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>` : ""}
+      <button class="link" id="co-more" style="margin:2px 0 6px">${ic("plus")} Add another item</button>
+      <div class="chips co-extras">
+        <button class="chip" id="x-free">${ic("gift")} Freebie</button>
+        <button class="chip" data-open="disc" aria-pressed="${showDisc}">Discount${num(c.disc) ? " · " + peso(num(c.disc)) : ""}</button>
+        <button class="chip" data-open="cust" aria-pressed="${showCust}">Customer${c.customer ? " · " + esc(c.customer) : ""}</button>
+        <button class="chip" data-open="note" aria-pressed="${showNote}">Note</button>
+      </div>
+      ${showDisc ? `<div class="field" style="margin-top:10px"><label for="co-disc">Discount (₱ off the total)</label><input class="in-text num" id="co-disc" inputmode="decimal" value="${esc(c.disc)}" placeholder="0"></div>` : ""}
+      ${showCust ? `<div class="field" style="margin-top:10px"><label for="co-cust">Customer <span id="co-cl">${c.credit ? '<span class="warn">(needed for utang)</span>' : "(optional)"}</span></label>
+        <input class="in-text" id="co-cust" list="cust-list" value="${esc(c.customer)}" autocomplete="off" placeholder="Name"><datalist id="cust-list">${custs.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
+        <div class="field" id="co-phw" ${c.customer.trim() && !known?.phone ? "" : "hidden"}><label for="co-ph">Phone ${c.credit ? '<span class="warn">(for utang reminders)</span>' : "(optional)"}</label><input class="in-text" id="co-ph" type="tel" inputmode="tel" value="${esc(c.phone || "")}" placeholder="09xx xxx xxxx"></div>` : ""}
+      ${showNote ? `<div class="field" style="margin-top:10px"><label for="co-notes">Note</label><input class="in-text" id="co-notes" value="${esc(c.notes)}" placeholder="e.g. reserved, delivery"></div>` : ""}
+      <div class="co-foot">
+        <div class="row" style="align-items:flex-end"><div class="grow"><div class="eyebrow">Total${t.disc ? ` · ${peso(t.disc)} off` : ""}${t.dep ? ` · ${c.depMethod === PJ.EXCHANGE ? "credit" : "deposit"} ${peso(t.dep)}` : ""}</div>
+          <div class="num" id="co-total" style="font-size:30px;font-weight:700;line-height:1.1">${peso(due)}</div></div>
+          ${own ? `<div class="right note" id="co-prof">profit <b class="${t.profit < 0 ? "bad" : "gold"} num">${peso(t.profit)}</b></div>` : ""}</div>
+        <div class="paygrid">${METHODS.map(m => `<button class="pay" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}<button class="pay utang" data-credit aria-pressed="${c.credit}">Utang</button></div>
+        ${!c.credit && c.method === "Cash" ? `<div class="tender"><span class="note">Received</span>${quick.map(v => `<button class="chip" data-tend="${v}" aria-pressed="${tender === v}">${v === due ? "Exact" : peso(v)}</button>`).join("")}
+          <input class="in-text num" id="co-tend" inputmode="decimal" placeholder="Other" value="${c.tendered && !quick.includes(tender) ? esc(c.tendered) : ""}"></div>
+          <div class="change ${c.tendered === "" ? "" : change < 0 ? "bad" : "good"}" id="co-change">${c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`}</div>` : ""}
+        ${c.credit ? `<div class="field" style="margin:10px 0 6px"><label for="co-paid">Down payment now (optional)</label><input class="in-text num" id="co-paid" inputmode="decimal" value="${esc(c.paid)}" placeholder="0"></div>
+          <div class="seg" style="margin-bottom:6px">${METHODS.map(m => `<button class="chip" data-dpm="${m}" aria-pressed="${c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}</div>
+          <div class="note" id="co-owe">${t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${own ? "" : " — sent to the owner for approval"}.` : ""}</div>` : ""}
+        <div class="err" id="co-err" style="margin:6px 0"></div>
+        <div class="btns"><button class="btn" id="co-clear" aria-label="Clear sale">${ic("x")}</button><button class="btn primary" id="co-done" style="flex:4;font-size:16px">${doneLabel(t)}</button></div>
+      </div>`;
       wire();
     });
     const wire = () => {
-      const c = U.cart;
-      $$("[data-inc]", co).forEach(x => x.onclick = () => { c.items[+x.dataset.inc].qty++; saveCart(); draw(); });
+      const c = U.cart; const set = (k, v) => { c[k] = v; saveCart(); };
+      $$("[data-inc]", co).forEach(x => x.onclick = () => { c.items[+x.dataset.inc].qty++; saveCart(); buzz(); draw(); });
       $$("[data-dec]", co).forEach(x => x.onclick = () => { const k = +x.dataset.dec; if (--c.items[k].qty <= 0) c.items.splice(k, 1); saveCart(); if (!c.items.length) { closeSheet(); render(); } else draw(); });
       $$("[data-finc]", co).forEach(x => x.onclick = () => { c.freebies[+x.dataset.finc].qty++; saveCart(); draw(); });
       $$("[data-fdec]", co).forEach(x => x.onclick = () => { const k = +x.dataset.fdec; if (--c.freebies[k].qty <= 0) c.freebies.splice(k, 1); saveCart(); draw(); });
       $$("[data-price]", co).forEach(x => x.oninput = () => { c.items[+x.dataset.price].price = x.value; saveCart(); upd(); });
-      $$("[data-method]", co).forEach(x => x.onclick = () => { c.method = x.dataset.method; c.credit = false; saveCart(); draw(); });
-      $("[data-credit]", co).onclick = () => { c.credit = !c.credit; if (c.credit) c.paid = ""; saveCart(); draw(); };
-      $("#co-cust", co).oninput = e => { c.customer = e.target.value; saveCart(); const k = PJ.derive().customers.find(x => x.key === PJ.custKey(c.customer)); $("#co-phw", co).hidden = !c.customer.trim() || !!k?.phone; };
-      $("#co-ph", co).oninput = e => { c.phone = e.target.value; saveCart(); };
-      $("#co-disc", co).oninput = e => { c.disc = e.target.value; saveCart(); upd(); };
-      $("#co-paid", co).oninput = e => { c.paid = e.target.value; saveCart(); upd(); };
-      $("#co-notes", co).oninput = e => { c.notes = e.target.value; saveCart(); };
-      $("#co-clear", co).onclick = () => { U.cart = newCart(); saveCart(); closeSheet(); render(); };
-      $("#add-free", co).onclick = () => productPicker("Add a freebie", (pid, v) => { addToCart(pid, v, "freebies"); checkoutSheet(); }, () => checkoutSheet(), {noKits: true});
+      $$("[data-open]", co).forEach(x => x.onclick = () => { c.open = {...(c.open || {}), [x.dataset.open]: !(c.open || {})[x.dataset.open]}; draw(); const f = $("#co-" + (x.dataset.open === "disc" ? "disc" : x.dataset.open === "cust" ? "cust" : "notes"), co); if (f) f.focus(); });
+      $$("[data-method]", co).forEach(x => x.onclick = () => { c.method = x.dataset.method; c.credit = false; c.paid = ""; c.tendered = ""; saveCart(); draw(); });
+      $("[data-credit]", co).onclick = () => { c.credit = true; c.paid = ""; c.tendered = ""; c.open = {...(c.open || {}), cust: true}; saveCart(); draw(); const f = $("#co-cust", co); if (f && !f.value) f.focus(); };
+      $$("[data-dpm]", co).forEach(x => x.onclick = () => { set("method", x.dataset.dpm); draw(); });
+      $$("[data-tend]", co).forEach(x => x.onclick = () => { set("tendered", x.dataset.tend); draw(); });
+      const tf = $("#co-tend", co); if (tf) tf.oninput = e => { set("tendered", e.target.value); upd(); };
+      const cf = $("#co-cust", co); if (cf) cf.oninput = e => { set("customer", e.target.value); const k = PJ.derive().customers.find(x => x.key === PJ.custKey(c.customer)); $("#co-phw", co).hidden = !c.customer.trim() || !!k?.phone; upd(); };
+      const pf = $("#co-ph", co); if (pf) pf.oninput = e => set("phone", e.target.value);
+      const df = $("#co-disc", co); if (df) df.oninput = e => { set("disc", e.target.value); upd(); };
+      const pd = $("#co-paid", co); if (pd) pd.oninput = e => { set("paid", e.target.value); upd(); };
+      const nf = $("#co-notes", co); if (nf) nf.oninput = e => set("notes", e.target.value);
+      $("#co-clear", co).onclick = () => confirmSheet("Clear this sale?", "Everything in the cart is removed.", "Clear", () => { U.cart = newCart(); saveCart(); render(); }, true);
+      $("#co-more", co).onclick = () => { closeSheet(); U.tab = "sell"; U.sub = null; render(); };
+      $("#x-free", co).onclick = () => productPicker("Add a freebie", (pid, v) => { addToCart(pid, v, "freebies"); checkoutSheet(); }, () => checkoutSheet(), {noKits: true});
       $("#co-done", co).onclick = completeSale;
     };
-    // refresh just the numbers while typing (a full redraw would swallow the tap on "Complete sale")
+    // refresh just the numbers while typing (a full redraw would swallow the tap on the Complete button)
     const upd = () => {
-      const D = PJ.derive(); const c = U.cart; const t = cartTotals(D);
-      $("#co-tot", co).innerHTML = coTotals(t, c, isOwner()); $("#co-done", co).textContent = doneLabel(t);
-      $("#co-cl", co).innerHTML = t.owe > 0 ? '<span class="warn">(needed for utang)</span>' : "(optional)";
-      $("#co-paid", co).placeholder = r2(t.total - t.dep);
+      const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); const due = r2(t.total - t.dep);
+      $("#co-total", co).textContent = peso(due); $("#co-done", co).textContent = doneLabel(t);
+      const pr = $("#co-prof", co); if (pr) pr.innerHTML = `profit <b class="${t.profit < 0 ? "bad" : "gold"} num">${peso(t.profit)}</b>`;
+      const ch = $("#co-change", co); if (ch) { const change = r2(num(c.tendered) - due); ch.className = "change " + (c.tendered === "" ? "" : change < 0 ? "bad" : "good");
+        ch.innerHTML = c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`; }
+      const ow = $("#co-owe", co); if (ow) ow.innerHTML = t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${isOwner() ? "" : " — sent to the owner for approval"}.` : "";
       c.items.forEach((i, k) => { const el = $("#mg-" + k, co); const p = D.P.get(i.pid); if (!el || !p) return; const pr = num(i.price); const m = pr ? (pr - (+p.cost || 0)) / pr * 100 : 0;
         el.textContent = m.toFixed(0) + "%"; el.className = "badge " + (m < D.settings.minMargin ? "low" : "ok"); });
     };
@@ -472,7 +539,8 @@ async function completeSale() {
   if (saving) return;
   const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); const err = $("#co-err");
   if (!c.items.length) return;
-  if (t.owe > 0 && !c.customer.trim()) { err.textContent = "Add the customer's name so we know who owes the balance."; $("#co-cust").focus(); return; }
+  if (t.owe > 0 && !c.customer.trim()) { err.textContent = "Add the customer's name so we know who owes the balance."; const f = $("#co-cust"); if (f) f.focus(); return; }
+  if (!c.credit && c.method === "Cash" && c.tendered !== "" && num(c.tendered) < r2(t.total - t.dep)) { err.textContent = "The cash received is less than the total."; return; }
   if (c.items.some(i => num(i.price) <= 0)) { err.textContent = "Every item needs a price."; return; }
   // stock check: how many of each product/variant this sale takes vs what's on hand
   const need = new Map(); const want = (pid, v, q) => { const p = D.P.get(pid); const k = pid + "|" + ((p?.variants || []).length ? v || "" : "*"); need.set(k, (need.get(k) || 0) + q); };
@@ -493,6 +561,8 @@ async function completeSale() {
       disc: t.disc, total: t.total, cogs: t.cogs, freebieCost: t.fc, method: t.paid - t.dep > 0 ? c.method : "", paid: t.paid, notes: c.notes.trim(),
       ...(t.dep ? {deposit: t.dep, depMethod: c.depMethod || "Cash"} : {}), ...(c.preorder ? {preorder: c.preorder} : {}),
       ...(c.depMethod === PJ.EXCHANGE && +c.deposit > t.total ? {changeBack: r2(+c.deposit - t.total)} : {}),
+      ...(!c.credit && c.method === "Cash" && c.tendered !== "" ? {tendered: r2(num(c.tendered)), change: r2(num(c.tendered) - (t.total - t.dep))} : {}),
+      ...(t.owe > 0 && !isOwner() ? {utangApproval: "pending"} : {}),
       by: S.member.name || S.member.email || "", byId: S.user.id, voided: false
     };
     const rec = await PJ.put("sale", data);
@@ -500,7 +570,7 @@ async function completeSale() {
       if (!k?.rec) await PJ.put("customer", {name: data.customer, phone: ph, at: new Date().toISOString(), by: S.member.name || S.member.email}, await PJ.uuidFrom("customer:" + PJ.custKey(data.customer)));
       else if (ph && !k.rec.phone) await PJ.put("customer", {...PJ.get(k.rec.id).data, phone: ph}, k.rec.id); }
     if (c.preorder) { const pr = PJ.get(c.preorder); if (pr) await PJ.put("preorder", {...pr.data, status: "done", saleId: rec.id, doneAt: today()}, c.preorder); }
-    U.cart = newCart(); saveCart(); closeSheet(true);
+    U.cart = newCart(); saveCart(); closeSheet(true); buzz([20, 40, 20]);
     render(); receiptSheet({id: rec.id, ...data}, true);
   } finally { saving = false; }
 }
@@ -516,6 +586,7 @@ function receiptText(s) {
   L.push(`TOTAL: ${peso(s.total)}`);
   if (s.deposit) L.push(`${s.depMethod === PJ.EXCHANGE ? "Exchange credit" : "Deposit (pre-order)"}: ${peso(s.deposit)}`);
   if (s.paid - (s.deposit || 0) > 0) L.push(`Paid${s.method ? " (" + s.method + ")" : ""}: ${peso(s.paid - (s.deposit || 0))}`);
+  if (s.tendered) L.push(`Cash received: ${peso(s.tendered)}`, `Change: ${peso(s.change || 0)}`);
   for (const rt of D.retBySale.get(s.id) || []) { L.push("------------------------------", `RETURNED ${fdate(rt.date)}:`); for (const i of rt.items) L.push(`  ${i.qty} × ${i.name}${i.v ? " (" + i.v + ")" : ""}`);
     if (rt.toUtang) L.push(`  Off balance: ${peso(rt.toUtang)}`); if (rt.refund) L.push(`  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}: ${peso(rt.refund)}`); }
   if (left > 0) L.push(`Balance due: ${peso(left)}`);
@@ -533,8 +604,9 @@ function receiptSheet(s, fresh) {
   openSheet(fresh ? "Sale saved ✓" : `Sale #${s.no}`, `
     ${s.voided ? `<div class="badge out" style="margin-bottom:10px">Voided${s.voidReason ? " — " + esc(s.voidReason) : ""}</div>` : ""}
     <div class="receipt">${esc(receiptText(s))}</div>
+    ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send receipt</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send receipt</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}`, b => {
     if ($("#rc-ret", b)) $("#rc-ret", b).onclick = () => returnSheet(s);
@@ -793,13 +865,14 @@ function customerSheet(key) {
     <div class="card" style="background:var(--surface-2)"><div class="eyebrow">Balance</div><div class="num ${c.owed > 0 ? "warn" : "good"}" style="font-size:30px;font-weight:600">${c.owed > 0 ? peso(c.owed) : c.owed < 0 ? peso(-c.owed) + " credit" : "Paid up"}</div>
       <div class="note">${peso(c.charged)} on utang · ${peso(c.paid)} paid back</div></div>
     <div class="row" style="margin-top:10px"><span class="grow note" style="font-size:14px">${c.phone ? `${ic("hand")} <a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : "No phone number yet"}</span><button class="link" id="cs-edit">${ic("edit")} ${c.phone ? "Edit" : "Add phone"}</button></div>
-    <div class="btns" style="margin-top:12px">${c.owed > 0 ? `<button class="btn primary" id="cs-pay">Record payment</button><button class="btn" id="cs-remind">${ic("share")} ${c.phone ? "Text reminder" : "Remind"}</button>` : `<button class="btn" id="cs-pay">Record payment</button>`}</div>
+    <div class="btns" style="margin-top:12px">${canTakePayments() ? (c.owed > 0 ? `<button class="btn primary" id="cs-pay">Record payment</button>` : `<button class="btn" id="cs-pay">Record payment</button>`) : ""}${c.owed > 0 ? `<button class="btn" id="cs-remind">${ic("share")} ${c.phone ? "Text reminder" : "Remind"}</button>` : ""}</div>
+    ${!canTakePayments() && c.owed > 0 ? `<p class="note">Payments on utang are taken by the owner.</p>` : ""}
     ${isOwner() ? `<button class="link" id="cs-ren" style="margin-top:6px">${ic("edit")} Rename or merge customer</button>` : ""}
     ${c.open.length ? `<div class="section-h" style="margin-top:16px"><h2 style="font-size:15px">Unpaid sales</h2></div><div class="list">${c.open.map(o => `<button class="li" data-sale="${o.sale.id}"><span class="grow"><span class="t" style="font-size:14px">#${esc(o.sale.no)}</span><span class="s" style="display:block">${fdate(o.sale.date)} · ${esc(o.sale.items.map(i => i.name).join(", "))}</span></span><span class="right"><span class="amt warn" style="display:block">${peso(o.left)}</span><span class="s">of ${peso(o.due)}</span></span></button>`).join("")}</div>` : ""}
     <div class="section-h" style="margin-top:16px"><h2 style="font-size:15px">History</h2></div>
     <div class="list">${hist.map(h => h.t === "sale" ? `<button class="li" data-sale="${h.s.id}"><span class="grow"><span class="t" style="font-size:14px">Bought · #${esc(h.s.no)}</span><span class="s" style="display:block">${fdate(h.date)} · paid ${peso(h.s.paid)}${h.s.method ? " " + esc(h.s.method) : ""}</span></span><span class="amt">${peso(h.s.total)}</span></button>`
       : `<button class="li" data-pay="${h.p.id}"><span class="grow"><span class="t good" style="font-size:14px">Paid ${esc(h.p.method || "")}</span><span class="s" style="display:block">${fdate(h.date)}${h.p.notes ? " · " + esc(h.p.notes) : ""}${h.p.by ? " · by " + esc(h.p.by) : ""}</span></span><span class="amt good">−${peso(h.p.amount)}</span></button>`).join("")}</div>`, b => {
-    $("#cs-pay", b).onclick = () => paymentSheet(c);
+    if ($("#cs-pay", b)) $("#cs-pay", b).onclick = () => paymentSheet(c);
     if ($("#cs-ren", b)) $("#cs-ren", b).onclick = () => openSheet("Rename customer", `<p class="note" style="margin-top:-6px">Changes the name on all ${c.sales.length + c.payments.length} of their sales and payments. Use an existing name to merge two customers.</p>
       <div class="field"><label for="rn-n">Name</label><input class="in-text" id="rn-n" value="${esc(c.name)}" list="rn-l"><datalist id="rn-l">${D.customers.map(x => `<option value="${esc(x.name)}">`).join("")}</datalist></div><button class="btn primary block" id="rn-ok">Save name</button>`, b2 => {
       $("#rn-ok", b2).onclick = async () => { const n = $("#rn-n", b2).value.trim(); if (!n) return;
@@ -857,20 +930,15 @@ function moreScreen(D) {
   const own = isOwner(); const n = PJ.pendingCount();
   const item = (go, icon, t, s) => `<button class="li" data-go="${go}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${s}</span></span>${ic("chev")}</button>`;
   const mExp = D.expenses.filter(e => e.date.startsWith(today().slice(0, 7))).reduce((t, e) => t + +e.amount, 0);
-  return `<div class="card" style="padding:4px 12px"><div class="list">
-      ${item("sales", "receipt", "Sales history", `${D.allSales.length} sales · void, resend receipts`)}
-      ${own ? item("cash", "wallet", "Cash & money", `${peso(D.cashTotal)} on hand · capital, draws, build-out`) : ""}
-      ${item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")}
-      ${own ? item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell") : ""}
-      ${own ? item("count", "box", "Count stock", "Type in what's on the shelves") : ""}
-      ${own ? item("expenses", "wallet", "Expenses", `${peso(mExp)} this month`) : ""}
-      ${own ? item("purchases", "truck", "Restock & landed cost", `${D.purchases.length} batch${D.purchases.length === 1 ? "" : "es"} · shipping spread into cost`) : ""}
-      ${own ? item("team", "users", "Team", "Approve staff, remove access") : ""}
-      ${own ? item("settings", "gear", "Shop settings", "Name, margin warning, receipt") : ""}
-    </div></div>
-    ${own ? `<div class="card" style="padding:4px 12px"><div class="list">
-      <button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>
-    </div></div>` : ""}
+  const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<div class="group-h">${h}</div><div class="card" style="padding:4px 12px"><div class="list">${rows.join("")}</div></div>` : ""; };
+  const pendC = D.counts.filter(c => c.status === "pending").length;
+  return `${group("Selling", [item("sales", "receipt", "Sales history", `${D.allSales.length} sales · returns, receipts`), item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")])}
+    ${group("Stock", [item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff count${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
+      own && item("purchases", "truck", "Restock", `${D.purchases.length} batch${D.purchases.length === 1 ? "" : "es"} · landed cost`),
+      own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
+    ${own ? group("Money", [item("cash", "wallet", "Cash & money", `${peso(D.cashTotal)} on hand`), item("expenses", "receipt", "Expenses", `${peso(mExp)} this month`)]) : ""}
+    ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
+      `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
       <div class="sep"></div>
       <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
@@ -1111,7 +1179,7 @@ function preorderSheet(e) {
 
 /* ---- count stock (fast physical count) ---- */
 function countScreen(D) {
-  const q = U.cntQ.trim().toLowerCase();
+  const own = isOwner(); const q = U.cntQ.trim().toLowerCase();
   const rows = [];
   for (const p of D.products) {
     if (D.isKit(p)) continue;
@@ -1121,28 +1189,36 @@ function countScreen(D) {
     else rows.push({p, v: ""});
   }
   const groups = new Map(); for (const r of rows) { const g = r.p.freebie ? "Freebie items" : r.p.consign ? "Consignment" : r.p.category || "Other"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
-  const changed = Object.keys(U.counts).length;
+  const changed = Object.keys(U.counts).length; const pend = D.counts.filter(c => c.status === "pending").length;
   return `${subHead("Count stock")}
-    <p class="note" style="margin:0">Go shelf by shelf and type what you actually have. Leave a box empty to keep its number. Only changed counts get saved, as "Opening count" adjustments.</p>
+    ${own && pend ? `<button class="quick" data-act="review-counts" style="border-color:var(--warn)"><span><b>${pend} staff count${pend > 1 ? "s" : ""} to approve</b><span class="note" style="display:block">Check the differences, then approve or reject</span></span>${ic("chev")}</button>` : ""}
+    <p class="note" style="margin:0">${own ? "Type or tap what's actually on the shelf. Only items you touch are saved." : "Count each shelf and tap + or type the number. Skip anything you didn't count. Your count goes to the owner to approve."}</p>
     <div class="search">${ic("search")}<input id="cnt-q" type="search" placeholder="Search" value="${esc(U.cntQ)}" autocomplete="off"></div>
-    ${rows.length ? [...groups].map(([g, rs]) => `<div class="section-h" style="margin:10px 0 4px"><span class="eyebrow">${esc(g)}</span></div><div class="card" style="padding:2px 12px"><div class="list">${rs.map(r => { const k = r.p.id + "|" + r.v; const cur = D.stockOf(r.p.id, (r.p.variants || []).length ? r.v : "");
-      return `<div class="li" style="padding:8px 2px">${r.color ? `<span class="thumb" style="background:${esc(r.color)};color:#111">${esc(initials(r.v))}</span>` : thumb(r.p)}<span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(pname(r.p))}</span><span class="s">${r.v ? esc(r.v) + " · " : r.un ? "Unassigned · " : ""}app says ${cur}</span></span>
-        <input class="in-text num" style="width:76px;min-height:40px;padding:6px 8px;text-align:center" data-cnt="${esc(k)}" id="cnt-${esc(k.replace(/[^a-z0-9]/gi, ""))}" inputmode="numeric" placeholder="${cur}" value="${esc(U.counts[k] ?? "")}" aria-label="Count for ${esc(pname(r.p, r.v))}"></div>`; }).join("")}</div></div>`).join("")
+    ${rows.length ? [...groups].map(([g, rs]) => `<div class="group-h" style="margin-bottom:-8px">${esc(g)}</div><div class="card" style="padding:2px 12px"><div class="list">${rs.map(r => { const k = r.p.id + "|" + r.v; const cur = D.stockOf(r.p.id, (r.p.variants || []).length ? r.v : ""); const val = U.counts[k] ?? "";
+      return `<div class="li" style="padding:8px 2px">${r.color ? `<span class="thumb" style="background:${esc(r.color)};color:#111">${esc(initials(r.v))}</span>` : thumb(r.p)}<span class="grow"><span class="t ell" style="display:block;font-size:14.5px">${esc(pname(r.p))}</span><span class="s">${r.v ? esc(r.v) : r.un ? "Unassigned" : esc(r.p.brand || "")}${own ? `${r.v || r.un || r.p.brand ? " · " : ""}app says ${cur}` : ""}</span></span>
+        <div class="stepper big"><button data-cm1="${esc(k)}" aria-label="Less">−</button><input class="cnt" data-cnt="${esc(k)}" id="cnt-${esc(k.replace(/[^a-z0-9]/gi, ""))}" inputmode="numeric" placeholder="" value="${esc(val)}" aria-label="Count for ${esc(pname(r.p, r.v))}" style="border:0;background:none;color:inherit"><button data-cp1="${esc(k)}" aria-label="More">+</button></div></div>`; }).join("")}</div></div>`).join("")
       : `<div class="empty">${D.products.length ? "Nothing matches." : "Add your products first, then count them here."}</div>`}
-    <div style="height:70px"></div>
-    <button class="cartbar" id="cnt-save" ${changed ? "" : "disabled"} style="${changed ? "" : "opacity:.5"}">${ic("box")}<span class="grow" style="text-align:left">${changed ? `Save ${changed} count${changed === 1 ? "" : "s"}` : "Type counts to save"}</span></button>`;
+    <div style="height:80px"></div>
+    <button class="cartbar" id="cnt-save" ${changed ? "" : "disabled"} style="${changed ? "" : "opacity:.5"}">${ic("box")}<span class="grow" style="text-align:left">${changed ? `${own ? "Save" : "Send"} ${changed} count${changed === 1 ? "" : "s"}` : "Count items to save"}</span></button>`;
 }
 async function saveCounts() {
-  const D = PJ.derive(); const items = [];
+  const D = PJ.derive(); const own = isOwner(); const lines = [];
   for (const [k, val] of Object.entries(U.counts)) {
     if (String(val).trim() === "") continue;
-    const [pid, v] = [k.slice(0, k.indexOf("|")), k.slice(k.indexOf("|") + 1)]; const p = D.P.get(pid); if (!p) continue;
-    const cur = D.stockOf(pid, (p.variants || []).length ? v : ""); const want = Math.max(0, Math.round(num(val))); const qty = want - cur;
-    if (qty) items.push({kind: "adjust", id: PJ.uuid(), data: {pid, v, qty, reason: "Opening count", notes: `Counted ${want}`, date: today(), by: S.member.name || S.member.email}});
+    const i = k.indexOf("|"); const pid = k.slice(0, i), v = k.slice(i + 1); const p = D.P.get(pid); if (!p) continue;
+    lines.push({pid, v, expected: D.stockOf(pid, (p.variants || []).length ? v : ""), counted: Math.max(0, Math.round(num(val)))});
   }
   U.counts = {}; pref.set("counts", {});
-  if (items.length) await PJ.putMany(items);
-  toast(items.length ? `${items.length} count${items.length === 1 ? "" : "s"} saved` : "All counts already matched"); render();
+  if (!lines.length) return render();
+  if (own) {
+    const items = lines.filter(l => l.counted !== l.expected).map(l => ({kind: "adjust", id: PJ.uuid(), data: {pid: l.pid, v: l.v, qty: l.counted - l.expected, reason: "Stock count", notes: `Counted ${l.counted}`, date: today(), by: S.member.name || S.member.email}}));
+    if (items.length) await PJ.putMany(items);
+    toast(items.length ? `${items.length} count${items.length === 1 ? "" : "s"} updated` : "All counts matched");
+  } else {
+    await PJ.put("count", {date: today(), at: new Date().toISOString(), lines, status: "pending", by: S.member.name || S.member.email, byId: S.user.id});
+    toast("Count sent to the owner");
+  }
+  buzz([20, 40, 20]); U.sub = null; render();
 }
 
 /* ---- cash & money ---- */
@@ -1269,6 +1345,9 @@ function settingsScreen(D) {
     <div class="field"><label for="st-mm">Warn me when a sale's margin is below (%)</label><input class="in-text num" id="st-mm" inputmode="decimal" value="${esc(s.minMargin)}"></div>
     <div class="field"><label for="st-ft">Receipt footer</label><input class="in-text" id="st-ft" value="${esc(s.receiptFooter)}"></div>
     <div class="field"><label for="st-cat">Product categories (comma separated)</label><input class="in-text" id="st-cat" value="${esc(s.categories.join(", "))}"></div>
+    <div class="lbl" style="margin-bottom:6px">Staff can record utang payments</div>
+    <div class="seg" style="margin-bottom:6px"><button class="chip" data-sp="0" aria-pressed="${!s.staffPayments}">No, only me</button><button class="chip" data-sp="1" aria-pressed="${!!s.staffPayments}">Yes</button></div>
+    <p class="note" style="margin:0 0 12px">Staff can always sell on utang, but those sales wait for your approval.</p>
     <button class="btn primary block" id="st-save">Save settings</button></div>`;
 }
 
@@ -1309,17 +1388,23 @@ function bind(D) {
   $$("[data-act=new-cust]").forEach(b => b.onclick = () => customerEditSheet(null));
   $$("[data-act=new-cash]").forEach(b => b.onclick = () => cashEntrySheet(null));
   $$("[data-act=opening]").forEach(b => b.onclick = () => openingSheet());
-  $$("[data-act=close-day]").forEach(b => b.onclick = () => closingSheet());
+  $$("[data-act=close-day]").forEach(b => b.onclick = e => { e.stopPropagation(); closingSheet(); });
   $$("[data-cashe]").forEach(b => b.onclick = () => { const e = D.cashEntries.find(x => x.id === b.dataset.cashe); if (e) cashEntrySheet(e); });
   $$("[data-closing]").forEach(b => b.onclick = () => { const c = D.closings.find(x => x.id === b.dataset.closing); if (c) closingSheet(c); });
   $$("[data-cm]").forEach(b => b.onclick = () => { U.cashMonth = shiftMonth(U.cashMonth, +b.dataset.cm); render(); });
   $$("[data-pre]").forEach(b => b.onclick = () => preorderSheet(D.preorders.find(p => p.id === b.dataset.pre)));
   const pa = $("#pre-all"); if (pa) pa.onclick = () => { U.preAll = !U.preAll; render(); };
   $$("[data-con]").forEach(b => b.onclick = () => consignorSheet(b.dataset.con));
-  $$("[data-cnt]").forEach(b => b.oninput = () => { if (b.value.trim() === "") delete U.counts[b.dataset.cnt]; else U.counts[b.dataset.cnt] = b.value; pref.set("counts", U.counts);
-    const sv = $("#cnt-save"); const n = Object.keys(U.counts).length; if (sv) { sv.disabled = !n; sv.style.opacity = n ? "" : ".5"; sv.querySelector(".grow").textContent = n ? `Save ${n} count${n === 1 ? "" : "s"}` : "Type counts to save"; } });
+  const cntLabel = () => { const sv = $("#cnt-save"); const n = Object.keys(U.counts).length; if (sv) { sv.disabled = !n; sv.style.opacity = n ? "" : ".5"; sv.querySelector(".grow").textContent = n ? `${isOwner() ? "Save" : "Send"} ${n} count${n === 1 ? "" : "s"}` : "Count items to save"; } };
+  const setCnt = (k, v, el) => { if (v === "" || v === null) delete U.counts[k]; else U.counts[k] = String(v); pref.set("counts", U.counts); if (el && el.value !== String(v ?? "")) el.value = v ?? ""; cntLabel(); };
+  $$("[data-cnt]").forEach(b => b.oninput = () => setCnt(b.dataset.cnt, b.value.trim(), null));
+  $$("[data-cp1]").forEach(b => b.onclick = () => { const k = b.dataset.cp1; const el = b.parentElement.querySelector("[data-cnt]"); setCnt(k, (+num(U.counts[k] ?? 0)) + 1, el); buzz(8); });
+  $$("[data-cm1]").forEach(b => b.onclick = () => { const k = b.dataset.cm1; const el = b.parentElement.querySelector("[data-cnt]"); const v = +num(U.counts[k] ?? 0); setCnt(k, v <= 0 ? 0 : v - 1, el); });
   const cq = $("#cnt-q"); if (cq) cq.oninput = e => { U.cntQ = e.target.value; render(); };
-  const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = Object.keys(U.counts).length; confirmSheet("Save counts?", `${n} item${n === 1 ? "" : "s"} will be set to the number you typed.`, "Save counts", saveCounts); };
+  const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = Object.keys(U.counts).length; confirmSheet(isOwner() ? "Save counts?" : "Send count to the owner?", isOwner() ? `${n} item${n === 1 ? "" : "s"} will be set to the number you counted.` : `${n} item${n === 1 ? "" : "s"} counted. The owner approves it before stock changes.`, isOwner() ? "Save counts" : "Send", saveCounts); };
+  $$("[data-act=review-counts]").forEach(b => b.onclick = () => countReviewSheet());
+  $$("[data-act=review-utang]").forEach(b => b.onclick = () => utangApprovalSheet());
+  const per = $("#period"); if (per) per.onchange = () => { U.period = per.value; render(); };
   $$("[data-exp]").forEach(b => b.onclick = () => expenseSheet(D.expenses.find(e => e.id === b.dataset.exp)));
   $$("[data-act=new-po]").forEach(b => b.onclick = () => purchaseSheet(null));
   $$("[data-po]").forEach(b => b.onclick = () => purchaseSheet(D.purchases.find(p => p.id === b.dataset.po)));
@@ -1329,7 +1414,8 @@ function bind(D) {
   $$("[data-role]").forEach(b => b.onclick = async () => { const [uid, role] = b.dataset.role.split(":"); b.disabled = true; try { await S.api.setRole(uid, role); toast(role === "staff" ? "Approved" : "Access removed"); } catch (e) { toast(e.message, true); } loadTeam(); });
   const ts = $("#tm-share"); if (ts) ts.onclick = () => shareText(`Join ${D.settings.shopName} on our shop app: ${location.origin + location.pathname}\nTap "Create an account", then tell me so I can approve you.`, "Pickle Jar app");
   const mo = $("#m-out"); if (mo) mo.onclick = signOut;
-  const ss = $("#st-save"); if (ss) ss.onclick = async () => { await PJ.put("setting", {...D.settings, shopName: $("#st-name").value.trim() || "The Pickle Jar", minMargin: num($("#st-mm").value), receiptFooter: $("#st-ft").value.trim(), categories: $("#st-cat").value.split(",").map(s => s.trim()).filter(Boolean)}, PJ.SETTINGS_ID); toast("Settings saved"); };
+  const ss = $("#st-save"); if (ss) ss.onclick = async () => { await PJ.put("setting", {...D.settings, shopName: $("#st-name").value.trim() || "The Pickle Jar", minMargin: num($("#st-mm").value), receiptFooter: $("#st-ft").value.trim(), categories: $("#st-cat").value.split(",").map(s => s.trim()).filter(Boolean), staffPayments: U.staffPay ?? !!D.settings.staffPayments}, PJ.SETTINGS_ID); toast("Settings saved"); };
+  $$("[data-sp]").forEach(b => b.onclick = () => { U.staffPay = b.dataset.sp === "1"; $$("[data-sp]").forEach(y => y.setAttribute("aria-pressed", y === b)); });
   const fi = $("#im-file"); if (fi) fi.onchange = async e => {
     const f = e.target.files[0]; if (!f) return; let d;
     try { d = JSON.parse(await f.text()); if (!Array.isArray(d.products)) throw 0; } catch { return toast("That file isn't a Pickle Jar backup", true); }
@@ -1344,8 +1430,15 @@ function bind(D) {
 }
 function bindLists() {
   const D = PJ.derive();
-  $$("[data-add]").forEach(b => b.onclick = () => { const p = D.P.get(b.dataset.add); const go = v => { addToCart(p.id, v); render(); };
-    if ((p.variants || []).length) pickVariant(p, go); else go(""); });
+  $$("[data-add]").forEach(b => {
+    let timer = null, held = false;
+    b.onpointerdown = () => { held = false; timer = setTimeout(() => { held = true; buzz(25); productSheet(b.dataset.add); }, 520); };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(timer);
+    b.oncontextmenu = e => e.preventDefault();
+    b.onclick = () => { if (held) { held = false; return; } const p = D.P.get(b.dataset.add);
+      const go = v => { addToCart(p.id, v); buzz(); render(); const nb = $(`[data-add="${p.id}"]`); if (nb) { nb.classList.add("bump"); } };
+      if ((p.variants || []).length) pickVariant(p, go); else go(""); };
+  });
   $$("#main [data-product]").forEach(b => b.onclick = () => productSheet(b.dataset.product));
   $$("#main [data-sale]").forEach(b => b.onclick = () => { const s = D.allSales.find(x => x.id === b.dataset.sale); if (s) receiptSheet(s); });
   $$("#main [data-cust]").forEach(b => b.onclick = () => customerSheet(b.dataset.cust));

@@ -342,7 +342,8 @@ function derive() {
     if (p.freebie) { fUnits += q; fCost += q * (+p.cost || 0); continue; }
     units += q; valueCost += q * (+p.cost || 0); valueRetail += q * (+p.price || 0); } }
 
-  derived = {settings, products, P, isKit, stockOf, moves, purchases, adjusts, sales, allSales, returns, retBySale, returnedQty, payments, customers, saleLeft, expenses,
+  const counts = list("count").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+  derived = {settings, counts, products, P, isKit, stockOf, moves, purchases, adjusts, sales, allSales, returns, retBySale, returnedQty, payments, customers, saleLeft, expenses,
     ledger, balances, cashTotal, capital, cashEntries, closings,
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
