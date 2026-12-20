@@ -1,8 +1,8 @@
 // The Pickle Jar service worker: the app opens with no internet,
 // and picks up the newest version whenever there is internet.
-const VERSION = "pj-v12";
-const SHELL = ["./", "./index.html", "./app.js", "./core.js", "./config.js", "./supabase.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
-const APP_FILES = /\/(index\.html|app\.js|core\.js|config\.js|manifest\.webmanifest)?$/;
+const VERSION = "pj-v13";
+const SHELL = ["./", "./index.html", "./app.js", "./print.js", "./core.js", "./config.js", "./supabase.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const APP_FILES = /\/(index\.html|app\.js|print\.js|core\.js|config\.js|manifest\.webmanifest)?$/;
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION)

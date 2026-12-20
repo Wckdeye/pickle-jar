@@ -196,7 +196,7 @@ const CASH_TYPES = {
   transfer: {label: "Transfer", sign: 0, hint: "Move money between accounts, e.g. cash deposited to bank"}
 };
 const DEFAULT_CATEGORIES =["Paddles", "Pre-loved", "Balls", "Bags", "Accessories", "Apparel", "Shoes", "Caps", "Bottles", "Collectibles"];
-const DEFAULT_SETTINGS = {shopName: "The Pickle Jar", minMargin: 15, receiptFooter: "Thank you! Serve something fresh.", categories: DEFAULT_CATEGORIES};
+const DEFAULT_SETTINGS = {shopName: "The Pickle Jar", minMargin: 15, receiptFooter: "Thank you!", categories: DEFAULT_CATEGORIES};
 
 function derive() {
   if (derived) return derived;

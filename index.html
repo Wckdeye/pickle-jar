@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Saira:ital,wght@1,800&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap">
 <style>
 /* The shop at night: near-black walls, warm wood counter, cream signage, one neon-lime accent.
    Colour carries meaning only: lime = act / paid, amber = needs approval, red = short or out of stock, gold = money earned. */
@@ -267,6 +267,32 @@ nav.tabs .sellbtn[aria-current="page"] .pill .ic{color:var(--accent-ink)}
 .sealfx small{font-family:var(--f-num);font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--wood)}
 @keyframes lid{from{transform:translateY(-22px) rotate(-14deg);opacity:0}}
 @keyframes tick{to{stroke-dashoffset:0}}
+/* price tags + printing */
+.tagprev{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.tagprev img{width:100%;height:auto;aspect-ratio:5/3;border-radius:4px;background:var(--surface-2);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.stepper{display:flex;align-items:center;gap:4px;flex:none}
+#print-area{display:none}
+#print-area .rt{background:#fff;color:#000;font:600 9pt/1.32 "Manrope",sans-serif;box-sizing:border-box}
+#print-area.p80 .rt{font-size:10.5pt}
+#print-area .rt-title{font:900 15pt/1.05 "Archivo",sans-serif;font-stretch:75%;text-transform:uppercase;text-align:center;letter-spacing:.02em}
+#print-area .rt-c{text-align:center}
+#print-area .rt-c.i{font:italic 800 7.5pt/1.4 "Saira",sans-serif;text-transform:uppercase;letter-spacing:.04em}
+#print-area .b{font-weight:800}
+#print-area .rt-rule{border-top:1px dashed #000;margin:1.5mm 0}
+#print-area .rt-gap{height:1.5mm}
+#print-area .rt-lr{display:flex;justify-content:space-between;gap:2mm}
+#print-area .rt-lr span:last-child{white-space:nowrap;text-align:right}
+#print-area .rt-lr.total{font:900 13pt/1.25 "Archivo",sans-serif;font-stretch:75%}
+@media print{
+  html,body{background:#fff!important;min-height:0!important;height:auto!important;padding:0!important;margin:0!important;overflow:visible!important}
+  body>*:not(#print-area){display:none!important}
+  #print-area{display:block!important}
+  #print-area .ptag{display:block;width:50mm;height:30mm}
+  #print-area.lbl .ptag{break-after:page}
+  #print-area.a4 .page{width:210mm;height:297mm;position:relative;break-after:page;overflow:hidden}
+  #print-area.a4 .grid{position:absolute;left:5mm;top:13.5mm;display:grid;grid-template-columns:repeat(4,50mm);grid-auto-rows:30mm}
+  #print-area .mark{position:absolute;background:#000}
+}
 </style>
 </head>
 <body>
@@ -275,6 +301,7 @@ nav.tabs .sellbtn[aria-current="page"] .pill .ic{color:var(--accent-ink)}
 <script src="config.js"></script>
 <script src="supabase.js"></script>
 <script src="core.js"></script>
+<script src="print.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
