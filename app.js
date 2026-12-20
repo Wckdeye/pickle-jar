@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.4";
+const VERSION = "3.6.5";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1565,9 +1565,9 @@ function importScreen(D) {
 
 /* ================= printing: price tags + receipts ================= */
 const cleanFooter = f => String(f || "").replace(/serve something fresh\.?/gi, "").replace(/\s{2,}/g, " ").trim();
-const PRN_DEFAULT = {rcPaper: 58, rcVia: "direct", rcConn: "bt", rcAuto: false, lbVia: "pdf", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
-const prnCfg = () => ({...PRN_DEFAULT, ...pref.get("printer", {})});
-const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch});
+const PRN_DEFAULT = {rcPaper: 58, rcVia: "rawbt", rcConn: "bt", rcAuto: false, lbVia: "pdf", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
+const prnCfg = () => { const s = pref.get("printer", {}); return {...PRN_DEFAULT, ...s, ...(s.rc2 ? {} : {rcVia: "rawbt"})}; };
+const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch, rc2: true});
 const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
 const CONN_LABEL = {bt: "Bluetooth", ble: "Bluetooth LE", usb: "USB"};
 function prnError(e) {
@@ -1607,6 +1607,8 @@ async function printReceiptNow(s) {
   try {
     if (c.rcVia === "direct") { if (!directOK(c.rcConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or pick the print menu or a picture.");
       toast("Printing…"); await PJPrint.receiptDirect(lines, c.rcPaper, c.rcConn); toast("Receipt printed"); }
+    else if (c.rcVia === "rawbt") { if (!/android/i.test(navigator.userAgent)) return printerSheet("The RawBT app is for Android phones. On this device, pick the print menu or a picture.");
+      await PJPrint.receiptRawBT(lines, c.rcPaper); }
     else if (c.rcVia === "image") await PJPrint.receiptImage(lines, c.rcPaper, "Receipt " + s.no);
     else await PJPrint.printReceipt(lines, c.rcPaper);
   } catch (e) { prnError(e); }
@@ -1737,9 +1739,9 @@ function printerSheet(warn) {
     return `${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
     <div class="card" style="background:var(--surface-2)"><div class="row"><b class="grow">Receipt printer</b>${c.rcVia === "direct" ? st("receipt") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">Paper width</div><div class="seg">${chip("rp", 58, c.rcPaper, "58 mm (POS-58)")}${chip("rp", 80, c.rcPaper, "80 mm")}</div>
-      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
+      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "rawbt", c.rcVia, "RawBT app (recommended)")}${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
       ${c.rcVia === "direct" ? conns("rc", c.rcConn) + `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
-      <p class="note" style="margin:10px 0 0">${c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
+      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, Print sends receipts there by itself." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
       <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}${c.rcVia === "direct" ? `<button class="btn" id="pr-rconn">Connect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
     <div class="card" style="background:var(--surface-2);margin-top:12px"><div class="row"><b class="grow">Sticker printer (price tags)</b>${c.lbVia === "direct" ? st("label") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "pdf", c.lbVia, "PDF for its app")}${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
