@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.2";
+const VERSION = "3.6.3";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1710,6 +1710,13 @@ async function sendTags(rows, c, tryLang) {
       render(); };
   });
 }
+function savedHelp(what) {
+  openSheet(`${what === "PDF" ? "PDF" : "Images"} saved to the phone`, `<ol class="note" style="font-size:14.5px;color:var(--ink);padding-left:18px;margin:0">
+    <li>Open <b>FlashLabel Pro</b> the normal way (from the home screen) and connect the printer there.</li>
+    <li>Choose ${what === "PDF" ? "<b>PDF</b> printing (or Import / Document)" : "<b>Image</b> printing (or Picture / Photo)"}, then open <b>Downloads</b> and pick the file${what === "PDF" ? "" : "s"} that start${what === "PDF" ? "s" : ""} with "${what === "PDF" ? "Pickle Jar price tags" : "Price tag"}".</li>
+    <li>Set the label size to <b>50 × 30 mm</b> and print.${what === "PDF" ? " Each page is one tag, already in order with the copies." : " Set the number of copies there."}</li></ol>
+    <div class="btns" style="margin-top:14px"><button class="btn primary" data-x>Got it</button></div>`);
+}
 async function printTagsNow(D) {
   const c = prnCfg(); const sel = tagSel();
   const rows = D.products.filter(p => sel[p.id]?.q > 0).map(p => tagRow(p, sel[p.id]));
@@ -1717,8 +1724,8 @@ async function printTagsNow(D) {
   try {
     if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or save pictures for the printer's app.");
       await sendTags(rows, c); }
-    else if (c.lbVia === "pdf") { const r = await PJPrint.tagsPDF(rows, c.look); if (r === "saved") toast("PDF saved. Open it in FlashLabel Pro to print"); }
-    else if (c.lbVia === "image") { const r = await PJPrint.tagImages(rows, c.look); if (r === "saved") toast("Saved. Open them in the printer's app and set the copies"); }
+    else if (c.lbVia === "pdf") { const r = await PJPrint.tagsPDF(rows, c.look); if (r === "saved") savedHelp("PDF"); }
+    else if (c.lbVia === "image") { const r = await PJPrint.tagImages(rows, c.look); if (r === "saved") savedHelp("images"); }
     else await PJPrint.printTags(rows, c.look, c.media);
   } catch (e) { prnError(e); }
 }

@@ -121,8 +121,8 @@ async function pngAtDpi(cv, dpm = 24000) { // PNG that records its dpi (24 dots/
   return new Blob([b.slice(0, at), chunk, b.slice(at)], {type: "image/png"});
 }
 const slug = s => String(s || "tag").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "tag";
-async function shareFiles(files, title) {
-  try { if (navigator.canShare && navigator.canShare({files})) { await navigator.share({files, title}); return "shared"; } }
+async function shareFiles(files, title, save) {
+  if (!save) try { if (navigator.canShare && navigator.canShare({files})) { await navigator.share({files, title}); return "shared"; } }
   catch (e) { if (e.name === "AbortError") return "cancelled"; }
   for (const f of files) { const u = URL.createObjectURL(f); const l = document.createElement("a"); l.href = u; l.download = f.name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
   return "saved";
@@ -132,7 +132,7 @@ async function tagImages(rows, look) {
   await fontsReady();
   const files = [];
   for (const r of rows) { const b = await pngAtDpi(drawTag(r, look, 24), 24000); files.push(new File([b], `Price tag - ${slug(r.name)}${r.code ? " - " + slug(r.code) : ""}.png`, {type: "image/png"})); }
-  return shareFiles(files, "Price tags");
+  return shareFiles(files, "Price tags", true);
 }
 
 /* ---------- receipts ---------- */
@@ -352,7 +352,7 @@ async function tagsPDF(rows, look) {
   if (!pages.length) return "none";
   const d = new Date(); const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const f = new File([pdfBytes(pages)], `Pickle Jar price tags ${stamp} (${pages.length}).pdf`, {type: "application/pdf"});
-  return shareFiles([f], "Price tags");
+  return shareFiles([f], "Price tags", true);
 }
 
 window.PJPrint = {tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
