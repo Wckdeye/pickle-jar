@@ -197,26 +197,38 @@ async function connect(slot, kind, ask = true) {
   const c = conns[slot]; if (c && c.kind === kind && c.alive()) return c;
   if (kind === "bt") {
     if (!navigator.serial) throw new Error("This browser can't reach Bluetooth printers. Use Chrome on Android or a PC.");
-    let port = (await navigator.serial.getPorts()).find(p => p._pjSlot === slot || (p.getInfo().bluetoothServiceClassId || "").toLowerCase() === SPP);
+    let port = (await navigator.serial.getPorts()).find(p => p._pjSlot === slot);
     if (!port) { if (!ask) return null; port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds: [SPP]}); }
     await openSerial(port); port._pjSlot = slot;
-    const t = {kind, name: "Bluetooth printer", alive: () => !!port.writable,
-      async write(bytes) { const w = port.writable.getWriter(); try { for (let i = 0; i < bytes.length; i += 512) await w.write(bytes.subarray(i, i + 512)); } finally { w.releaseLock(); } },
-      async close() { try { await port.close(); } catch {} }};
+    const t = {kind, name: "Bluetooth printer", rx: [], alive: () => !!port.writable,
+      async write(bytes) { const w = port.writable.getWriter(); try { for (let i = 0; i < bytes.length; i += 512) { await w.write(bytes.subarray(i, i + 512)); await sleep(5); } } finally { w.releaseLock(); } },
+      async close() { try { t._rd && await t._rd.cancel(); } catch {} try { await port.close(); } catch {} }};
+    (async () => { try { while (port.readable) { t._rd = port.readable.getReader(); for (;;) { const {value, done} = await t._rd.read(); if (done) break; if (value) t.rx.push(...value); } t._rd.releaseLock(); } } catch {} })();
     return conns[slot] = t;
   }
   if (kind === "ble") {
     if (!navigator.bluetooth) throw new Error("This browser can't reach Bluetooth printers. Use Chrome on Android or a PC.");
     if (!ask) return null;
     const dev = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: BLE_SERVICES});
-    const gatt = await dev.gatt.connect(); let ch = null;
-    for (const sv of await gatt.getPrimaryServices()) { for (const x of await sv.getCharacteristics()) { if (x.properties.writeWithoutResponse || x.properties.write) { ch = x; break; } } if (ch) break; }
-    if (!ch) { gatt.disconnect(); throw new Error("Couldn't find how to send to this printer. It may only work with its own app."); }
-    const noResp = ch.properties.writeWithoutResponse;
-    const t = {kind, name: dev.name || "Bluetooth printer", alive: () => gatt.connected,
-      async write(bytes) { const n = 180; for (let i = 0; i < bytes.length; i += n) { const part = bytes.slice(i, i + n);
-        if (noResp && ch.writeValueWithoutResponse) { await ch.writeValueWithoutResponse(part); await sleep(8); } else await ch.writeValue(part); } },
+    const gatt = await dev.gatt.connect();
+    // find where to send: prefer the FF00/FF02 printer channel, then any writable characteristic
+    const writes = [], notes = [];
+    for (const sv of await gatt.getPrimaryServices()) { let cs = []; try { cs = await sv.getCharacteristics(); } catch {}
+      for (const x of cs) { if (x.properties.writeWithoutResponse || x.properties.write) writes.push(x); if (x.properties.notify) notes.push(x); } }
+    const pick = ["ff02", "49535343-8841", "ffe1", "ff01", "fff2", "ae01"];
+    let ch = null; for (const k of pick) { ch = writes.find(x => x.uuid.toLowerCase().includes(k)); if (ch) break; }
+    ch = ch || writes[0];
+    if (!ch) { gatt.disconnect(); throw new Error("Couldn't find how to send to this printer. Use 'Pictures for its app' instead."); }
+    const t = {kind, name: dev.name || "Bluetooth printer", rx: [], credits: null, mtu: 180, alive: () => gatt.connected,
+      async write(bytes) { const noResp = ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse; const n = Math.min(this.mtu, 180);
+        for (let i = 0; i < bytes.length; i += n) { const part = bytes.slice(i, i + n);
+          if (this.credits != null) { const t0 = Date.now(); while (this.credits <= 0) { if (Date.now() - t0 > 10000) throw new Error("The printer stopped answering. Turn it off and on, then try again."); await sleep(15); } this.credits--; }
+          if (noResp) { await ch.writeValueWithoutResponse(part); await sleep(this.credits != null ? 2 : 12); } else await ch.writeValue(part); } },
       async close() { try { gatt.disconnect(); } catch {} }};
+    for (const x of notes) { try { await x.startNotifications(); x.addEventListener("characteristicvaluechanged", e => { const v = new Uint8Array(e.target.value.buffer);
+      if (x.uuid.toLowerCase().includes("ff03")) { if (v[0] === 1) t.credits = (t.credits || 0) + v[1]; else if (v[0] === 2) t.mtu = v[1] | (v[2] << 8); }
+      else t.rx.push(...v); }); } catch {} }
+    await sleep(500); // credit-based printers say how much they can take right after connecting
     return conns[slot] = t;
   }
   if (kind === "usb") {
@@ -258,21 +270,48 @@ function escposImage(cv, feed = 4) {
 }
 function tsplImage(cv, copies = 1, wmm = 50, hmm = 30) {
   const {bw, h, data} = bits(cv); const inv = data.map(b => ~b & 255); // TSPL: 0 = print
-  return cat([ascii(`SIZE ${wmm} mm,${hmm} mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nCLS\r\nBITMAP 0,0,${bw},${h},0,`), inv, ascii(`\r\nPRINT 1,${copies}\r\n`)]);
+  return cat([ascii(`SIZE ${wmm} mm,${hmm} mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nDENSITY 8\r\nSPEED 4\r\nCLS\r\nBITMAP 0,0,${bw},${h},0,`), inv, ascii(`\r\nPRINT 1,${copies}\r\n`)]);
 }
+
+/* YPL: the native language of many FlashLabel Pro sticker printers (Knaon/Y50 family). Frames with CRC-32 (init 0xCA896ADE) and a run-length raster. */
+const CRCT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function yplCrc(b) { let c = 0xCA896ADE; for (const x of b) c = CRCT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+const hex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+function yplFrame(p) { if (typeof p === "string") p = hex(p); const c = yplCrc(p);
+  return cat([new Uint8Array([0x1a, 0x01, p.length & 255, p.length >> 8]), p, new Uint8Array([c & 255, (c >> 8) & 255, (c >> 16) & 255, c >>> 24, 0xa1])]); }
+function yplJob(cv, job = 8, density = 8) {
+  const wmm = Math.round(cv.width / 8); const w = wmm.toString(16).padStart(2, "0") + "00"; const d = density.toString(16).padStart(2, "0");
+  const pre = ["0104010000", "0104010000", "01b7010000", "0107010000", "0102010000", ...Array(6).fill("050b010000"), "052001010000", "0511010100" + d, "0519010000", "0536010000", "050b010000",
+    "0541040200" + w + "00", "0538040200" + w + "00", "05400402000000"];
+  const {bw, h, data} = bits(cv); const W = cv.width; const rl = [];
+  for (let y = 0; y < h; y++) { rl.push(0x18); let x = 0; const px = i => (data[y * bw + (i >> 3)] >> (7 - (i & 7))) & 1;
+    while (x < W) { const col = px(x); let n = 1; while (x + n < W && px(x + n) === col && n < 128) n++; rl.push((col << 7) | (n - 1)); x += n; } }
+  const tr = ["0521010000", "0537010000", "051a010000", ...Array(10).fill("050b010000")];
+  return cat([...pre.map(yplFrame), yplFrame("05390401" + "00" + job.toString(16).padStart(2, "0")), new Uint8Array(rl), ...tr.map(yplFrame)]);
+}
+// does the printer answer in YPL? (asks its model name)
+async function yplProbe(t) {
+  t.rx.length = 0; await t.write(yplFrame("0104010000"));
+  for (let i = 0; i < 20; i++) { await sleep(50); const r = t.rx; for (let k = 0; k + 1 < r.length; k++) if (r[k] === 0x1a && (r[k + 1] === 1 || r[k + 1] === 2)) {
+    const txt = String.fromCharCode(...r.slice(k + 12, k + 40).filter(c => c >= 32 && c < 127)).trim(); return txt || "yes"; } }
+  return "";
+}
+
 // receipt straight to the printer
 async function receiptDirect(lines, paper, kind) {
   const t = await connect("receipt", kind); await fontsReady();
   await t.write(escposImage(drawReceipt(lines, paper)));
 }
-// tags straight to the label printer; lang "tspl" (most label printers) or "escpos"
+// tags straight to the label printer; lang "auto" | "ypl" | "tspl" | "escpos". Returns {n, lang} (lang = the one used)
 async function tagsDirect(rows, look, kind, lang) {
   const t = await connect("label", kind); await fontsReady(); let n = 0;
+  if (lang === "auto") lang = t.lang || (t.lang = (await yplProbe(t).catch(() => "")) ? "ypl" : "tspl");
   for (const r of rows) { const q = Math.max(0, parseInt(r.qty) || 0); if (!q) continue; const cv = drawTag(r, look, 8);
-    if (lang === "escpos") { for (let k = 0; k < q; k++) { await t.write(escposImage(cv, 0)); n++; } }
-    else { await t.write(tsplImage(cv, q)); n += q; } }
-  return n;
+    if (lang === "ypl") { for (let k = 0; k < q; k++) { await t.write(yplJob(cv, (8 + n) & 255)); await sleep(1500); n++; } }
+    else if (lang === "escpos") { for (let k = 0; k < q; k++) { await t.write(escposImage(cv, 0)); n++; } }
+    else { await t.write(cat([ascii("\r\n"), tsplImage(cv, q)])); n += q; } }
+  return {n, lang, name: t.name};
 }
 
-window.PJPrint = {support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
+window.PJPrint = {yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
 })();
