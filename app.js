@@ -305,13 +305,16 @@ function periodRange(p) {
 function homeScreen(D) {
   const own = isOwner();
   if (!D.products.length) return `<div class="card" style="padding:22px"><div class="eyebrow">Welcome</div><h2 style="font-size:24px;margin:6px 0 8px">Let's stock the shelves</h2>
-    <p class="note" style="font-size:14px">${own ? "Add your products, then count what's on the shelves under More › Count stock. Snap a photo of each one as you go." : "Add what's on the shelves. Each item goes to the owner, who approves it and adds the cost."}</p>
+    <p class="note" style="font-size:14px">${own ? "Add your products, then count what's on the shelves under More › Count stock. Snap a photo of each one as you go." : "Add what's on the shelves. It counts right away, and the owner checks it and adds the cost."}</p>
     <div class="btns" style="margin-top:14px">${own ? `<button class="btn primary" data-act="new-product">${ic("plus")} Add product</button>` : `<button class="btn primary" data-act="add-stock">${ic("plus")} Add stock</button>`}</div></div>`;
   return own ? ownerHome(D) : staffHome(D);
 }
 function needsYou(D) {
   const A = [];
-  const pendCounts = D.counts.filter(c => c.status === "pending"); const newN = pendCounts.reduce((t, c) => t + (c.newItems || []).length, 0);
+  const pendAll = D.counts.filter(c => c.status === "pending");
+  const added = pendAll.filter(c => c.live); const addN = added.reduce((t, c) => t + (c.newItems || []).length, 0);
+  if (added.length) A.push({n: added.length, cls: "ok", t: `Stock added by staff — check it`, s: `${[...new Set(added.map(c => c.by))].join(", ")} · already in stock` + (addN ? ` · ${addN} new item${addN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
+  const pendCounts = pendAll.filter(c => !c.live); const newN = pendCounts.reduce((t, c) => t + (c.newItems || []).length, 0);
   if (pendCounts.length) A.push({n: pendCounts.length, t: `Staff stock update${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", ") + (newN ? ` · ${newN} new item${newN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
   const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
   const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
@@ -356,7 +359,7 @@ function staffHome(D) {
   const mine = D.allSales.filter(s => s.date === t).slice(0, 5);
   const arrived = D.preorders.filter(p => p.status === "arrived");
   const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
-  const pendCount = D.counts.find(c => c.status === "pending" && c.byId === S.user.id);
+  const pendCount = D.counts.find(c => c.status === "pending" && !c.live && c.byId === S.user.id);
   return `
   <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
   <button class="quick" data-act="add-stock"><span><b>${ic("plus")} Add stock</b><span class="note" style="display:block">A delivery came in, or a new item for the shelf</span></span>${ic("chev")}</button>
@@ -388,6 +391,7 @@ function countReviewSheet() {
   const c = pend[0];
   const diffs = c.lines.filter(l => l.counted !== l.expected); const same = c.lines.length - diffs.length; const NI = (c.newItems || []).map(n => ({...n}));
   const dlv = c.type === "delivery";
+  if (c.live) return addedReviewSheet(c, pend.length);
   openSheet(`${dlv ? "Stock in" : "Count"} by ${c.by}`, `<p class="note" style="margin-top:-6px">${fdate(c.date)} at ${ftime(c.at)}${dlv ? "" : ` · ${c.lines.length} item${c.lines.length === 1 ? "" : "s"} counted · ${same} matched`}${c.note ? " · " + esc(c.note) : ""}</p>
     ${diffs.length ? `<div class="list">${diffs.map(l => { const p = D.P.get(l.pid); const d = l.counted - l.expected; return `<div class="li">${thumb(p)}<span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(pname(p, l.v))}</span><span class="s">${dlv ? `+${l.counted - l.expected} came in · had ${l.expected}` : `App said ${l.expected} · counted ${l.counted}`}</span></span><span class="amt ${d < 0 ? "bad" : "good"}">${d > 0 ? "+" : ""}${d}</span></div>`; }).join("")}</div>`
       : dlv ? "" : `<div class="empty">Every count matched the app. Approving just records it.</div>`}
@@ -404,6 +408,45 @@ function countReviewSheet() {
     $("#cr-ok", b).onclick = () => { if (NI.some((n, i) => !num($("#nc-" + i, b).value)) && !$("#cr-ok", b).dataset.sure) { $("#cr-ok", b).dataset.sure = 1; return $("#cr-err", b).textContent = "Some new items have no cost yet. Tap Approve again to add them at ₱0 cost (you can fix it later)."; } done("approved"); };
     $("#cr-no", b).onclick = () => done("rejected");
   });
+}
+// staff stock-in that already counts: the owner checks it against the receipt/order, adds costs, or undoes it
+function addedReviewSheet(c, left) {
+  const D = PJ.derive(); const NI = (c.newItems || []).map(n => ({...n}));
+  const lines = c.lines.filter(l => l.counted !== l.expected);
+  openSheet(`Stock added by ${c.by}`, `<p class="note" style="margin-top:-6px">${fdate(c.date)} at ${ftime(c.at)}${c.note ? " · " + esc(c.note) : ""}. This is already in stock. Check it against your receipt and order.</p>
+    ${lines.length ? `<div class="list">${lines.map(l => { const p = D.P.get(l.pid); return `<div class="li">${thumb(p)}<span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(pname(p, l.v))}</span><span class="s">had ${l.expected} · now ${D.stockOf(l.pid, l.v)} on hand</span></span><span class="amt good">+${l.counted - l.expected}</span></div>`; }).join("")}</div>` : ""}
+    ${NI.length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">New items — add your cost</h2></div><div class="list">${NI.map((n, i) => `<div class="li" style="align-items:flex-start">${n.photo ? `<span class="thumb"><img src="${esc(n.photo)}" alt=""></span>` : `<span class="thumb">${esc(initials(n.name))}</span>`}<div class="grow"><div class="t" style="font-size:14.5px">${esc(n.name)} <span class="badge ok">+${n.qty}</span></div>
+      <div class="two" style="margin-top:6px"><div class="field" style="margin:0"><label for="ac-${i}">Cost each</label><input class="in-text num" id="ac-${i}" inputmode="decimal" placeholder="0" value="${esc(D.P.get(n.pid)?.cost || "")}"></div>
+      <div class="field" style="margin:0"><label for="ap-${i}">Selling price</label><input class="in-text num" id="ap-${i}" inputmode="decimal" value="${esc(D.P.get(n.pid)?.price ?? n.price)}"></div></div></div></div>`).join("")}</div>` : ""}
+    <div class="err" id="ar-err"></div>
+    <div class="btns" style="margin-top:12px"><button class="btn danger" id="ar-undo">Undo it</button><button class="btn primary" id="ar-ok">Checked ✓</button></div>${left > 1 ? `<p class="note" style="text-align:center">${left - 1} more after this one</p>` : ""}`, b => {
+    const who = S.member.name || S.member.email; const at = new Date().toISOString();
+    const finish = async (items, status, msg) => { const rec = PJ.get(c.id); items.push({kind: "count", id: c.id, data: {...rec.data, status, reviewedBy: who, reviewedAt: at}});
+      await PJ.putMany(items); closeSheet(true); toast(msg); if (PJ.derive().counts.some(x => x.status === "pending")) countReviewSheet(); };
+    $("#ar-ok", b).onclick = async () => {
+      if (NI.some((n, i) => !num($("#ac-" + i, b).value)) && !$("#ar-ok", b).dataset.sure) { $("#ar-ok", b).dataset.sure = 1; return $("#ar-err", b).textContent = "Some new items have no cost yet. Tap Checked again to leave them at ₱0 (you can fix it later)."; }
+      const items = [];
+      for (const [i, n] of NI.entries()) { const p = PJ.get(n.pid); if (!p) continue; const cost = r2(num($("#ac-" + i, b).value)), price = r2(num($("#ap-" + i, b).value));
+        if (price && price !== +p.data.price) items.push({kind: "product", id: n.pid, data: {...p.data, price}});
+        if (cost) { items.push({kind: "pcost", id: await PJ.uuidFrom("pcost:" + n.pid), data: {pid: n.pid, cost}}); items.push(...saleCostFix(n.pid, cost)); } }
+      finish(items, "approved", "Checked");
+    };
+    $("#ar-undo", b).onclick = () => {
+      if (!$("#ar-undo", b).dataset.sure) { $("#ar-undo", b).dataset.sure = 1; return $("#ar-err", b).textContent = "Tap Undo it again to take these back out of stock."; }
+      const items = [];
+      for (const l of lines) items.push({kind: "adjust", id: PJ.uuid(), data: {pid: l.pid, v: l.v, qty: -(l.counted - l.expected), reason: "Stock in undone", notes: `Undid stock added by ${c.by}`, date: today(), by: who}});
+      for (const n of NI) items.push({kind: "adjust", id: PJ.uuid(), data: {pid: n.pid, v: "", qty: -n.qty, reason: "Stock in undone", notes: `Undid new item added by ${c.by}`, date: today(), by: who}});
+      finish(items, "rejected", "Undone — taken back out of stock");
+    };
+  });
+}
+// a new item can sell before the owner adds its cost; once the cost is in, fix those sales' cost so profit is right
+function saleCostFix(pid, cost) {
+  const out = []; const sales = new Map(PJ.list("sale").map(r => [r.id, r.data]));
+  for (const r of PJ.list("salecost")) { const s = sales.get(r.data.sale); if (!s) continue; const its = s.items || [], costs = [...(r.data.items || [])]; let hit = false;
+    its.forEach((it, k) => { if (it.pid === pid && !it.parts && !+costs[k]) { costs[k] = cost; hit = true; } });
+    if (hit) out.push({kind: "salecost", id: r.id, data: {...r.data, items: costs, cogs: r2(its.reduce((t, it, k) => t + (+costs[k] || 0) * (+it.qty || 0), 0))}}); }
+  return out;
 }
 function saleRow(s) {
   const left = PJ.derive().saleLeft.get(s.id) || 0;
@@ -490,8 +533,7 @@ function coTotals(t, c, own) {
         ${t.dep ? `<span class="muted">${c.depMethod === PJ.EXCHANGE ? "Exchange credit" : "Deposit already paid"}</span><span class="amt">−${peso(t.dep)}</span>` : ""}
         ${+c.deposit > t.total ? `<span class="warn" style="font-weight:700">Credit left over — give back</span><span class="amt warn">${peso(+c.deposit - t.total)}</span>` : ""}
         <span class="muted">Paid now${t.paid - t.dep ? " · " + esc(c.method) : ""}</span><span class="amt">${peso(t.paid - t.dep)}</span>
-        ${t.owe > 0 ? `<span class="warn" style="font-weight:700">Goes to utang</span><span class="amt warn">${peso(t.owe)}</span>` : ""}
-        ${own ? `<span class="muted">Profit</span><span class="amt ${t.profit < 0 ? "bad" : "gold"}">${peso(t.profit)}</span>` : ""}`;
+        ${t.owe > 0 ? `<span class="warn" style="font-weight:700">Goes to utang</span><span class="amt warn">${peso(t.owe)}</span>` : ""}`;
 }
 function checkoutSheet() {
   const own = isOwner();
@@ -506,10 +548,8 @@ function checkoutSheet() {
       const quick = [...new Set([due, Math.ceil(due / 100) * 100, Math.ceil(due / 500) * 500, Math.ceil(due / 1000) * 1000].filter(v => v >= due && v > 0))].slice(0, 4);
       co.innerHTML = `
       <div class="list">${c.items.map((i, k) => { const p = D.P.get(i.pid); const st = D.stockOf(i.pid, (p?.variants || []).length ? i.v : undefined);
-        const m = num(i.price) ? (num(i.price) - (+p?.cost || 0)) / num(i.price) * 100 : 0;
         return `<div class="li co-line">${thumb(p)}<div class="grow"><div class="t ell">${esc(pname(p, i.v))}</div>
           <div class="row" style="gap:6px;margin-top:4px"><span class="muted" style="font-size:13px">₱</span><input class="in-text num co-price" id="pr-${k}" data-price="${k}" inputmode="decimal" value="${esc(i.price)}" aria-label="Price">
-          ${own && p && !p.consign ? `<span class="badge ${m < D.settings.minMargin ? "low" : "ok"}" id="mg-${k}">${m.toFixed(0)}%</span>` : ""}
           ${i.qty > st ? `<span class="badge out">${Math.max(0, st)} in stock</span>` : ""}</div></div>
           <div class="stepper big"><button data-dec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
       ${c.freebies.length ? `<div class="list">${c.freebies.map((i, k) => { const p = D.P.get(i.pid); return `<div class="li co-line"><span class="thumb">${ic("gift")}</span><span class="grow"><span class="t">Free: ${esc(pname(p, i.v))}</span></span><div class="stepper big"><button data-fdec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-finc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>` : ""}
@@ -527,8 +567,7 @@ function checkoutSheet() {
       ${showNote ? `<div class="field" style="margin-top:10px"><label for="co-notes">Note</label><input class="in-text" id="co-notes" value="${esc(c.notes)}" placeholder="e.g. reserved, delivery"></div>` : ""}
       <div class="co-foot">
         <div class="row" style="align-items:flex-end"><div class="grow"><div class="eyebrow">Total${t.disc ? ` · ${peso(t.disc)} off` : ""}${t.dep ? ` · ${c.depMethod === PJ.EXCHANGE ? "credit" : "deposit"} ${peso(t.dep)}` : ""}</div>
-          <div class="num" id="co-total" style="font-size:30px;font-weight:700;line-height:1.1">${peso(due)}</div></div>
-          ${own ? `<div class="right note" id="co-prof">profit <b class="${t.profit < 0 ? "bad" : "gold"} num">${peso(t.profit)}</b></div>` : ""}</div>
+          <div class="num" id="co-total" style="font-size:30px;font-weight:700;line-height:1.1">${peso(due)}</div></div></div>
         <div class="paygrid">${METHODS.map(m => `<button class="pay" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}<button class="pay utang" data-credit aria-pressed="${c.credit}">Utang</button></div>
         ${!c.credit && c.method === "Cash" ? `<div class="tender"><span class="note">Received</span>${quick.map(v => `<button class="chip" data-tend="${v}" aria-pressed="${tender === v}">${v === due ? "Exact" : peso(v)}</button>`).join("")}
           <input class="in-text num" id="co-tend" inputmode="decimal" placeholder="Other" value="${c.tendered && !quick.includes(tender) ? esc(c.tendered) : ""}"></div>
@@ -569,12 +608,9 @@ function checkoutSheet() {
     const upd = () => {
       const D = PJ.derive(); const c = U.cart; const t = cartTotals(D); const due = r2(t.total - t.dep);
       $("#co-total", co).textContent = peso(due); $("#co-done", co).textContent = doneLabel(t);
-      const pr = $("#co-prof", co); if (pr) pr.innerHTML = `profit <b class="${t.profit < 0 ? "bad" : "gold"} num">${peso(t.profit)}</b>`;
       const ch = $("#co-change", co); if (ch) { const change = r2(num(c.tendered) - due); ch.className = "change " + (c.tendered === "" ? "" : change < 0 ? "bad" : "good");
         ch.innerHTML = c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`; }
       const ow = $("#co-owe", co); if (ow) ow.innerHTML = t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${isOwner() ? "" : " — sent to the owner for approval"}.` : "";
-      c.items.forEach((i, k) => { const el = $("#mg-" + k, co); const p = D.P.get(i.pid); if (!el || !p) return; const pr = num(i.price); const m = pr ? (pr - (+p.cost || 0)) / pr * 100 : 0;
-        el.textContent = m.toFixed(0) + "%"; el.className = "badge " + (m < D.settings.minMargin ? "low" : "ok"); });
     };
     draw();
   });
@@ -674,12 +710,11 @@ async function shareText(text, title) {
 function receiptSheet(s, fresh) {
   const D = PJ.derive(); const own = isOwner(); const left = D.saleLeft.get(s.id) ?? r2(s.total - s.paid);
   const canVoid = !s.voided && (own || (s.byId === S.user.id && s.date === today()));
-  const profit = r2(s.total - (s.cogs || 0) - (s.freebieCost || 0));
   openSheet(fresh ? "Sale saved ✓" : `Sale #${s.no}`, `
     ${s.voided ? `<div class="badge out" style="margin-bottom:10px">Voided${s.voidReason ? " — " + esc(s.voidReason) : ""}</div>` : ""}
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
-    <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
+    <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
     <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} Print</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
@@ -1020,7 +1055,7 @@ function moreScreen(D) {
   const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<div class="group-h">${h}</div><div class="card" style="padding:4px 12px"><div class="list">${rows.join("")}</div></div>` : ""; };
   const pendC = D.counts.filter(c => c.status === "pending").length;
   return `${group("Selling", [item("sales", "receipt", "Sales history", `${D.allSales.length} sales · returns, receipts`), item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")])}
-    ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — the owner approves it"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
+    ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — counts right away"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Restock", `${D.purchases.length} batch${D.purchases.length === 1 ? "" : "es"} · landed cost`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
     ${own ? group("Money", [item("cash", "wallet", "Cash & money", `${peso(D.cashTotal)} on hand`), item("expenses", "receipt", "Expenses", `${peso(mExp)} this month`)]) : ""}
@@ -1291,7 +1326,7 @@ function newItemSheet(idx, mode) {
   const dl = mode === "delivery";
   const D = PJ.derive(); const own = isOwner(); const it = idx != null ? {...U.newItems[idx]} : {name: "", brand: "", category: "", price: "", cost: "", qty: "", photo: ""};
   const cats = [...new Set([...D.settings.categories, ...categories(D)])];
-  openSheet(idx != null ? "Edit new item" : "New item", `<p class="note" style="margin-top:-6px">${own ? "Not in the app yet? Add it here with its count." : "Not in the app yet? Add it here. The owner adds the cost when approving."}</p>
+  openSheet(idx != null ? "Edit new item" : "New item", `<p class="note" style="margin-top:-6px">${own ? "Not in the app yet? Add it here with its count." : (dl ? "Not in the app yet? Add it here. You can sell it right away; the owner adds the cost." : "Not in the app yet? Add it here. The owner adds the cost when approving.")}</p>
     <div class="row" style="gap:12px;margin-bottom:10px"><label class="thumb" style="width:84px;height:84px;border-radius:16px;cursor:pointer;flex:none" id="ni-ph">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : ic("camera")}<input type="file" accept="image/*" capture="environment" id="ni-cam" hidden></label>
       <label class="btn grow" style="cursor:pointer">${ic("camera")} ${it.photo ? "Retake photo" : "Take photo"}<input type="file" accept="image/*" capture="environment" id="ni-cam2" hidden></label></div>
     <div class="field"><label for="ni-n">Name</label><input class="in-text" id="ni-n" value="${esc(it.name)}" placeholder="e.g. Selkirk Pro S1 balls (3-pack)"></div>
@@ -1301,7 +1336,7 @@ function newItemSheet(idx, mode) {
       <div class="field"><label for="ni-q">${dl ? "How many came in" : "How many on the shelf"}</label><input class="in-text num" id="ni-q" inputmode="numeric" value="${esc(it.qty)}"></div></div>
     ${own ? `<div class="field"><label for="ni-k">Cost each (landed)</label><input class="in-text num" id="ni-k" inputmode="decimal" value="${esc(it.cost)}"></div>` : ""}
     <div class="err" id="ni-err"></div>
-    <button class="btn primary block" id="ni-ok">${idx != null ? "Save" : dl ? "Send to the owner" : "Add to count"}</button>
+    <button class="btn primary block" id="ni-ok">${idx != null ? "Save" : dl ? "Add to stock" : "Add to count"}</button>
     ${idx != null ? `<button class="btn danger block" id="ni-del" style="margin-top:10px">Remove</button>` : ""}`, b => {
     const onPhoto = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { it.photo = await compressPhoto(f); const box = $("#ni-ph", b); const inp = $("#ni-cam", b); box.innerHTML = `<img src="${esc(it.photo)}" alt="">`; box.appendChild(inp); } catch (ex) { toast(ex.message, true); } };
     $("#ni-cam", b).onchange = onPhoto; $("#ni-cam2", b).onchange = onPhoto; wireCat(b, "ni-c");
@@ -1311,9 +1346,12 @@ function newItemSheet(idx, mode) {
       if (D.products.some(p => p.name.trim().toLowerCase() === v.name.toLowerCase())) return $("#ni-err", b).textContent = dl ? "That item is already in the app — go back and pick \"More of something we sell\"." : "That item is already in the app — count it in the list instead.";
       if (!v.price) return $("#ni-err", b).textContent = "Add the selling price.";
       if (!v.qty) return $("#ni-err", b).textContent = "How many are there?";
-      if (dl) { const {cost, ...n} = v; $("#ni-ok", b).disabled = true;
-        return PJ.put("count", {type: "delivery", date: today(), at: new Date().toISOString(), lines: [], newItems: [n], status: "pending", by: S.member.name || S.member.email, byId: S.user.id})
-          .then(() => { closeSheet(true); toast("Sent to the owner"); buzz([20, 40, 20]); render(); }); }
+      if (dl) { const {cost, ...n} = v; $("#ni-ok", b).disabled = true; const by = S.member.name || S.member.email, pid = PJ.uuid(), cid = PJ.uuid();
+        return PJ.putMany([
+          {kind: "product", id: pid, data: {name: n.name, brand: n.brand || "", category: n.category || "", model: "", sku: "", price: r2(n.price), low: 2, notes: `Added by ${by}`, photo: n.photo || "", variants: [], bundle: [], freebie: false, consign: false, consignor: ""}},
+          {kind: "adjust", id: PJ.uuid(), data: {pid, v: "", qty: n.qty, reason: "Stock in", notes: `New item, ${n.qty} came in · added by ${by}`, date: today(), by, count: cid}},
+          {kind: "count", id: cid, data: {type: "delivery", live: true, date: today(), at: new Date().toISOString(), lines: [], newItems: [{...n, pid}], status: "pending", by, byId: S.user.id}}])
+          .then(() => { closeSheet(true); toast("Added — you can sell it now. The owner will check it."); buzz([20, 40, 20]); render(); }); }
       if (idx != null) U.newItems[idx] = v; else U.newItems.push(v);
       pref.set("newItems", U.newItems); closeSheet(true); render(); };
     if ($("#ni-del", b)) $("#ni-del", b).onclick = () => { U.newItems.splice(idx, 1); pref.set("newItems", U.newItems); closeSheet(true); render(); };
@@ -1323,7 +1361,7 @@ function newItemSheet(idx, mode) {
 function addStockSheet() {
   const D = PJ.derive(); const own = isOwner();
   const row = (id, icon, t, sub) => `<button class="li" id="${id}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${sub}</span></span>${ic("chev")}</button>`;
-  openSheet("Add stock", `<p class="note" style="margin-top:-6px">${own ? "What came in?" : "What came in? The owner approves it and adds the cost."}</p><div class="list">
+  openSheet("Add stock", `<p class="note" style="margin-top:-6px">${own ? "What came in?" : "What came in? It counts right away. The owner gets a note to check it and adds the cost."}</p><div class="list">
     ${D.products.length ? row("as-more", "box", "More of something we sell", "A delivery or restock of an item already in the app") : ""}
     ${row("as-new", "plus", "A new item", "Something that isn't in the app yet")}</div>`, b => {
     if ($("#as-more", b)) $("#as-more", b).onclick = () => receiveSheet();
@@ -1351,7 +1389,7 @@ function receiveSheet(pid) {
         <div class="lbl" style="margin-bottom:6px">How many came in</div>
         <div class="stepper big" style="margin-bottom:14px;width:max-content"><button id="rq-m" aria-label="Less">−</button><input class="cnt" id="rq-n" inputmode="numeric" value="${esc(qty)}" aria-label="How many came in"><button id="rq-p" aria-label="More">+</button></div>
         <div class="field"><label for="rq-note">Note (optional)</label><input class="in-text" id="rq-note" value="${esc(note)}" placeholder="e.g. supplier or delivery receipt no."></div>
-        <div class="err" id="rq-err"></div><button class="btn primary block" id="rq-ok">${own ? "Add to stock" : "Send to the owner"}</button>`;
+        <div class="err" id="rq-err"></div><button class="btn primary block" id="rq-ok">Add to stock</button>`;
       const n = $("#rq-n", b);
       n.oninput = () => { qty = n.value; }; $("#rq-note", b).oninput = e => { note = e.target.value; };
       $("#rq-p", b).onclick = () => { qty = String(Math.max(0, Math.round(num(qty))) + 1); n.value = qty; buzz(8); };
@@ -1361,8 +1399,10 @@ function receiveSheet(pid) {
         if (!(k > 0)) return $("#rq-err", b).textContent = "Enter how many came in.";
         $("#rq-ok", b).disabled = true; const by = S.member.name || S.member.email;
         if (own) await PJ.put("adjust", {pid: p.id, v: vs.length ? v : "", qty: k, reason: "Stock in", notes: note.trim() || `Received ${k}`, date: today(), by});
-        else await PJ.put("count", {type: "delivery", date: today(), at: new Date().toISOString(), lines: [{pid: p.id, v: vs.length ? v : "", expected: cur, counted: cur + k}], newItems: [], status: "pending", by, byId: S.user.id, ...(note.trim() ? {note: note.trim()} : {})});
-        closeSheet(true); toast(own ? `Added ${k} to stock` : "Sent to the owner"); buzz([20, 40, 20]); render(); };
+        else { const cid = PJ.uuid(); await PJ.putMany([
+          {kind: "adjust", id: PJ.uuid(), data: {pid: p.id, v: vs.length ? v : "", qty: k, reason: "Stock in", notes: `Received ${k} by ${by}${note.trim() ? " · " + note.trim() : ""}`, date: today(), by, count: cid}},
+          {kind: "count", id: cid, data: {type: "delivery", live: true, date: today(), at: new Date().toISOString(), lines: [{pid: p.id, v: vs.length ? v : "", expected: cur, counted: cur + k}], newItems: [], status: "pending", by, byId: S.user.id, ...(note.trim() ? {note: note.trim()} : {})}}]); }
+        closeSheet(true); toast(own ? `Added ${k} to stock` : `Added ${k} to stock — the owner will check it`); buzz([20, 40, 20]); render(); };
     };
     draw();
   });
