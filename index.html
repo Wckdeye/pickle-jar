@@ -44,7 +44,7 @@ body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--f-body);-webkit-
   padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px));
   padding-block:env(safe-area-inset-top,0px) calc(96px + env(safe-area-inset-bottom,0px))}
 body.no-nav{padding-bottom:24px}
-body.has-cart{padding-bottom:calc(168px + env(safe-area-inset-bottom,0px))}
+body.has-cart{padding-bottom:calc(var(--cart-h,72px) + 96px + env(safe-area-inset-bottom,0px))}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
 [hidden]{display:none!important}
 .wrap{max-width:620px;margin:0 auto}
@@ -123,6 +123,16 @@ h1,h2,h3{font-family:var(--f-display);margin:0;letter-spacing:-.01em;font-weight
 .cartbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:7;width:min(620px,calc(100% - 28px));
   display:flex;align-items:center;gap:12px;background:var(--accent);color:var(--accent-ink);border:0;border-radius:16px;padding:14px 16px;font-weight:800;box-shadow:var(--glow),0 10px 30px rgba(0,0,0,.5)}
 .cartbar .amt{font-size:16px}
+/* running receipt on the Sell screen */
+.cartpanel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:7;width:min(620px,calc(100% - 28px));background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:6px;box-shadow:0 -8px 30px rgba(0,0,0,.45)}
+.cartpanel .cartbar{position:static;transform:none;width:100%;box-shadow:var(--glow)}
+.cp-lines{max-height:min(112px,18dvh);overflow:auto;overscroll-behavior:contain;padding:2px 6px 6px;scrollbar-width:thin}
+.cp-line{display:flex;align-items:center;gap:8px;font-size:13.5px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.cp-line:last-child{border-bottom:0}
+.cp-q{color:var(--muted);font-size:12.5px;min-width:24px}
+.cp-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.cp-line .amt{font-size:13px}
+.cp-x{flex:none;width:30px;height:28px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);font-weight:800;font-size:16px;line-height:1;color:var(--muted);display:grid;place-items:center}
 
 /* sell bar stays pinned under the header */
 .sellbar{position:sticky;top:calc(58px + env(safe-area-inset-top,0px));z-index:5;background:var(--bg);display:flex;flex-direction:column;gap:8px;padding:2px 0 8px;margin-bottom:-6px}

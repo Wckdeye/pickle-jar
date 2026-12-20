@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.0";
+const VERSION = "3.7.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -254,7 +254,7 @@ function render() {
   keepFocus(() => {
     const off = U.offline || navigator.onLine === false || S.sync.state === "offline";
     app.innerHTML = `${header(D)}<main class="stack" id="main">${off ? `<div class="offline">You're offline. Sales are saved on this phone and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
-      ${U.tab === "sell" && cartN && !U.sub ? `<button class="cartbar" id="cartbar">${ic("cart")}<span class="grow" style="text-align:left">${cartN} item${cartN > 1 ? "s" : ""} · Review sale</span><span class="amt">${peso(cartTotals(D).total)}</span></button>` : ""}
+      ${U.tab === "sell" && cartN && !U.sub ? cartPanel(D) : ""}
       <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}>${k === "sell" ? `<span class="pill">${ic(i)}</span>` : ic(i)}${l}</button>`).join("")}</div></nav>`;
   });
   if (renderedTab === U.tab + (U.sub || "")) window.scrollTo(0, y); else window.scrollTo(0, 0);
@@ -463,6 +463,14 @@ function cartTotals(D) {
   const dep = r2(Math.min(+c.deposit || 0, total)); const left = r2(total - dep);
   const paid = dep + (c.credit ? Math.min(num(c.paid), left) : left);
   return {sub: r2(sub), disc: r2(disc), total, dep, paid: r2(paid), owe: r2(total - paid), cogs: r2(cogs), fc: r2(fc), profit: r2(total - cogs - fc)};
+}
+// running receipt pinned above the tabs on the Sell screen: every line and the total, updated on each tap
+function cartPanel(D) {
+  const c = U.cart, t = cartTotals(D), n = c.items.reduce((a, i) => a + i.qty, 0), fr = c.freebies.reduce((a, i) => a + i.qty, 0);
+  return `<section class="cartpanel" id="cartpanel" aria-label="Current sale">
+    <div class="cp-lines" id="cp-lines">${c.items.map((i, k) => { const p = D.P.get(i.pid); return `<div class="cp-line"><span class="cp-q num">${i.qty}×</span><span class="grow cp-nm">${esc(pname(p, i.v))}</span><span class="amt">${peso(i.qty * num(i.price))}</span><button class="cp-x" data-cpdec="${k}" aria-label="Remove one ${esc(pname(p, i.v))}">−</button></div>`; }).join("")}
+    ${fr ? `<div class="cp-line muted"><span class="cp-q num">${fr}×</span><span class="grow cp-nm">Freebie${fr > 1 ? "s" : ""}</span><span class="amt">₱0</span><span class="cp-x" aria-hidden="true"></span></div>` : ""}</div>
+    <button class="cartbar" id="cartbar">${ic("cart")}<span class="grow" style="text-align:left">${n} item${n > 1 ? "s" : ""}${t.disc ? ` · ${peso(t.disc)} off` : ""} · Checkout</span><span class="amt">${peso(t.total)}</span></button></section>`;
 }
 const doneLabel = t => `${t.owe > 0 ? "Save with utang" : "Complete sale"} · ${peso(r2(t.total - t.dep))}`;
 // the "sealed" moment: jar lid drops on, tick draws in
@@ -1735,6 +1743,8 @@ function bind(D) {
   bindLists();
   const sb = $("#syncbtn"); if (sb) sb.onclick = () => { PJ.syncNow().then(() => { const n = PJ.pendingCount(); toast(S.sync.state === "ok" ? (n ? `${n} still waiting` : "All synced") : navigator.onLine === false ? "You're offline — changes are saved on this phone" : "Couldn't sync: " + S.sync.error, S.sync.state === "err"); }); };
   const cb = $("#cartbar"); if (cb) cb.onclick = checkoutSheet;
+  const cp = $("#cartpanel"); if (cp) { const L = $("#cp-lines"); L.scrollTop = L.scrollHeight; document.body.style.setProperty("--cart-h", cp.offsetHeight + "px");
+    $$("[data-cpdec]", cp).forEach(x => x.onclick = () => { const k = +x.dataset.cpdec; if (--U.cart.items[k].qty <= 0) U.cart.items.splice(k, 1); saveCart(); buzz(); render(); }); }
   const live = (id, key, part, fn) => { const el = $("#" + id); if (el) el.oninput = e => { U[key] = e.target.value; const box = $("#" + part); if (box) { box.innerHTML = fn(PJ.derive()); bindLists(); } }; };
   live("sell-q", "sellQ", "sell-res", sellResults);
   live("stock-q", "stockQ", "stock-res", stockResults);
