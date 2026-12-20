@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.5.1";
+const VERSION = "3.6.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -55,7 +55,9 @@ const IC = {
   gift: '<rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v8.5h14V12M12 8v12.5M12 8S10.5 3.5 8 4.2C6 4.8 7 8 12 8zm0 0s1.5-4.5 4-3.8C18 4.8 17 8 12 8z"/>',
   sync: '<path d="M20 11a8 8 0 0 0-14.3-4.6M4 5v4h4M4 13a8 8 0 0 0 14.3 4.6M20 19v-4h-4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
-  camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'
+  camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  printer: '<path d="M7 8V3.5h10V8M7 17H4.5V9.5A1.5 1.5 0 0 1 6 8h12a1.5 1.5 0 0 1 1.5 1.5V17H17"/><path d="M7 13.5h10v7H7z"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.3"/>'
 };
 // small line icons per category, used on chips and on tiles without a photo
 const CAT_IC = {
@@ -280,6 +282,7 @@ function screen(D) {
   if (U.sub === "preorders") return preordersScreen(D);
   if (U.sub === "count") return countScreen(D);
   if (U.sub === "cash") return cashScreen(D);
+  if (U.sub === "tags") return tagsScreen(D);
   if (U.tab === "sell") return sellScreen(D);
   if (U.tab === "stock") return stockScreen(D);
   if (U.tab === "utang") return utangScreen(D);
@@ -632,7 +635,7 @@ async function completeSale() {
       else if (ph && !k.rec.phone) await PJ.put("customer", {...PJ.get(k.rec.id).data, phone: ph}, k.rec.id); }
     if (c.preorder) { const pr = PJ.get(c.preorder); if (pr) await PJ.put("preorder", {...pr.data, status: "done", saleId: rec.id, doneAt: today()}, c.preorder); }
     U.cart = newCart(); saveCart(); closeSheet(true); buzz([20, 40, 20]);
-    render(); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true);
+    render(); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true); autoPrintReceipt({id: rec.id, ...data});
   } finally { saving = false; }
 }
 function receiptText(s) {
@@ -651,8 +654,9 @@ function receiptText(s) {
   for (const rt of D.retBySale.get(s.id) || []) { L.push("------------------------------", `RETURNED ${fdate(rt.date)}:`); for (const i of rt.items) L.push(`  ${i.qty} × ${i.name}${i.v ? " (" + i.v + ")" : ""}`);
     if (rt.toUtang) L.push(`  Off balance: ${peso(rt.toUtang)}`); if (rt.refund) L.push(`  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}: ${peso(rt.refund)}`); }
   if (left > 0) L.push(`Balance due: ${peso(left)}`);
-  if (D.settings.receiptFooter) L.push("", D.settings.receiptFooter);
-  if (!/sealed for better play/i.test(D.settings.receiptFooter || "")) L.push("— Sealed for better play —");
+  const ft = cleanFooter(D.settings.receiptFooter);
+  if (ft) L.push("", ft);
+  if (!/sealed for better play/i.test(ft)) L.push("— Sealed for better play —");
   return L.join("\n");
 }
 async function shareText(text, title) {
@@ -668,7 +672,7 @@ function receiptSheet(s, fresh) {
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send receipt</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} Print</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
@@ -680,6 +684,7 @@ function receiptSheet(s, fresh) {
       await PJ.remove(s.id); toast("Sale deleted"); }, true);
     if ($("#rc-ret", b)) $("#rc-ret", b).onclick = () => returnSheet(s);
     $("#rc-share", b).onclick = () => shareText(receiptText(s), "Receipt " + s.no);
+    $("#rc-print", b).onclick = () => printReceiptNow(s);
     if ($("#rc-pay", b)) $("#rc-pay", b).onclick = () => { const c = D.customers.find(x => x.key === PJ.custKey(s.customer)); if (c) paymentSheet(c); };
     if ($("#rc-void", b)) $("#rc-void", b).onclick = () => openSheet("Void sale?", `<p class="note" style="font-size:14px;color:var(--ink)">The items go back into stock and the sale stops counting in reports${left > 0 ? " and utang" : ""}. ${s.paid ? `Return the ${peso(s.paid)} the customer paid if needed.` : ""}</p>
       <div class="field"><label for="vd-r">Reason</label><input class="in-text" id="vd-r" placeholder="e.g. wrong item, customer returned"></div>
@@ -779,7 +784,7 @@ function productSheet(pid) {
     </div>
     ${D.isKit(p) ? `<div class="note" style="margin-top:8px">Kit: ${p.bundle.map(x => `${x.qty} × ${esc(pname(D.P.get(x.pid), x.v))} (${D.stockOf(x.pid, (D.P.get(x.pid)?.variants || []).length ? x.v : undefined)} left)`).join(" · ")}</div>` : ""}
     ${p.notes ? `<p class="note">${esc(p.notes)}</p>` : ""}
-    <div class="btns" style="margin-top:14px"><button class="btn primary" id="ps-sell">${ic("cart")} Sell</button>${own && !D.isKit(p) ? `<button class="btn" id="ps-adj">Adjust stock</button><button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : own ? `<button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : ""}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn primary" id="ps-sell">${ic("cart")} Sell</button>${!p.freebie ? `<button class="btn" id="ps-tag" aria-label="Price tag">${ic("tag")}</button>` : ""}${own && !D.isKit(p) ? `<button class="btn" id="ps-adj">Adjust stock</button><button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : own ? `<button class="btn" id="ps-edit" aria-label="Edit">${ic("edit")}</button>` : ""}</div>
     <div class="section-h" style="margin-top:18px"><h2 style="font-size:15px">History</h2></div>
     ${mv.length ? `<div class="list">${mv.map(x => `<div class="li" style="padding:8px 2px" ${x.kind === "sale" || x.kind === "return" ? `data-mvsale="${esc(x.kind === "sale" ? x.ref : (D.returns.find(r => r.id === x.ref)?.saleId || ""))}" role="button"` : ""}><span class="grow"><span class="t" style="font-weight:600;font-size:14px">${esc(x.what)}${x.v ? ` <span class="muted">(${esc(x.v)})</span>` : ""}</span><span class="s" style="display:block">${fdate(x.date)}${x.sub ? " · " + esc(x.sub) : ""}</span></span><span class="amt ${x.qty > 0 ? "good" : ""}">${x.qty > 0 ? "+" : ""}${x.qty}</span>${own && x.kind === "adjust" ? `<button class="x" data-deladj="${x.ref}" aria-label="Delete this adjustment" style="margin-left:6px">${ic("x")}</button>` : ""}</div>`).join("")}</div>` : `<div class="note">No stock movements yet.</div>`}`, b => {
     $$("[data-deladj]", b).forEach(x => x.onclick = () => confirmSheet("Delete this stock change?", "The count or adjustment is removed and the stock number goes back to what it was before it.", "Delete", async () => { await PJ.remove(x.dataset.deladj); toast("Stock change deleted"); productSheet(p.id); }, true));
@@ -787,6 +792,7 @@ function productSheet(pid) {
     $("#ps-sell", b).onclick = () => { closeSheet(true); const go = v => { addToCart(p.id, v); U.tab = "sell"; U.sub = null; pref.set("tab", "sell"); render(); toast("Added to sale"); };
       if ((p.variants || []).length) pickVariant(p, go); else go(""); };
     if ($("#ps-adj", b)) $("#ps-adj", b).onclick = () => adjustSheet(p);
+    if ($("#ps-tag", b)) $("#ps-tag", b).onclick = () => { closeSheet(true); const t = tagSel(); t[p.id] = {...(t[p.id] || {}), q: Math.max(1, t[p.id]?.q || 0)}; saveTagSel(t); setTimeout(() => { U.sub = "tags"; history.pushState({sub: 1}, ""); render(); }, 0); };
     if ($("#ps-cam", b)) $("#ps-cam", b).onchange = async e => { const f = e.target.files[0]; if (!f) return;
       try { const photo = await compressPhoto(f); await PJ.put("product", {...prodData(p), photo}, p.id); toast("Photo saved"); productSheet(p.id); } catch (ex) { toast(ex.message, true); } };
     if ($("#ps-edit", b)) $("#ps-edit", b).onclick = () => productForm(p);
@@ -1006,7 +1012,7 @@ function moreScreen(D) {
   const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<div class="group-h">${h}</div><div class="card" style="padding:4px 12px"><div class="list">${rows.join("")}</div></div>` : ""; };
   const pendC = D.counts.filter(c => c.status === "pending").length;
   return `${group("Selling", [item("sales", "receipt", "Sales history", `${D.allSales.length} sales · returns, receipts`), item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")])}
-    ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — the owner approves it"}</span></span>${ic("chev")}</button>`, item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
+    ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — the owner approves it"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Restock", `${D.purchases.length} batch${D.purchases.length === 1 ? "" : "es"} · landed cost`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
     ${own ? group("Money", [item("cash", "wallet", "Cash & money", `${peso(D.cashTotal)} on hand`), item("expenses", "receipt", "Expenses", `${peso(mExp)} this month`)]) : ""}
@@ -1017,6 +1023,7 @@ function moreScreen(D) {
       <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
       ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
       <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
+      <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this phone</button>
       <div class="lbl" style="margin:14px 0 6px">Look on this phone</div>
       <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
       <p class="note" style="text-align:center;margin:12px 0 0">Pickle Jar app v${VERSION} · works offline</p></div>`;
@@ -1533,7 +1540,7 @@ function settingsScreen(D) {
   return `${subHead("Shop settings")}<div class="card">
     <div class="field"><label for="st-name">Shop name</label><input class="in-text" id="st-name" value="${esc(s.shopName)}"></div>
     <div class="field"><label for="st-mm">Warn me when a sale's margin is below (%)</label><input class="in-text num" id="st-mm" inputmode="decimal" value="${esc(s.minMargin)}"></div>
-    <div class="field"><label for="st-ft">Receipt footer</label><input class="in-text" id="st-ft" value="${esc(s.receiptFooter)}"></div>
+    <div class="field"><label for="st-ft">Receipt footer</label><input class="in-text" id="st-ft" value="${esc(cleanFooter(s.receiptFooter))}"></div>
     <div class="field"><label for="st-cat">Product categories (comma separated)</label><input class="in-text" id="st-cat" value="${esc(s.categories.join(", "))}"></div>
     <div class="lbl" style="margin-bottom:6px">Staff can record utang payments</div>
     <div class="seg" style="margin-bottom:6px"><button class="chip" data-sp="0" aria-pressed="${!s.staffPayments}">No, only me</button><button class="chip" data-sp="1" aria-pressed="${!!s.staffPayments}">Yes</button></div>
@@ -1556,11 +1563,170 @@ function importScreen(D) {
     <p class="note">Importing the same file twice won't duplicate anything. It does reset those imported records to what's in the file, so import once, then use this app from here on.</p>`;
 }
 
+/* ================= printing: price tags + receipts ================= */
+const cleanFooter = f => String(f || "").replace(/serve something fresh\.?/gi, "").replace(/\s{2,}/g, " ").trim();
+const PRN_DEFAULT = {rcPaper: 58, rcVia: "direct", rcConn: "bt", rcAuto: false, lbVia: "direct", lbConn: "ble", lbLang: "tspl", look: "mono", media: "lbl"};
+const prnCfg = () => ({...PRN_DEFAULT, ...pref.get("printer", {})});
+const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch});
+const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
+const CONN_LABEL = {bt: "Bluetooth", ble: "Bluetooth LE", usb: "USB"};
+function prnError(e) {
+  if (!e || e.name === "NotFoundError" || e.name === "AbortError") return; // chooser closed
+  toast(e.name === "SecurityError" ? "Tap Print again to pick the printer" : (e.message || "Printer didn't answer"), true);
+}
+
+function receiptLines(s) {
+  const D = PJ.derive(); const left = D.saleLeft.get(s.id) ?? r2(s.total - s.paid); const L = [];
+  const nm = i => `${i.name}${i.v ? " (" + i.v + ")" : ""}`;
+  L.push({k: "title", text: D.settings.shopName}, {k: "center", text: "Sealed for better play", i: true}, {k: "rule"});
+  L.push({k: "text", text: `Receipt #${s.no}`, b: true}, {k: "text", text: new Date(s.at || s.date).toLocaleString("en-PH", {dateStyle: "medium", timeStyle: s.no?.startsWith("OLD") ? undefined : "short"})});
+  if (s.customer) L.push({k: "text", text: `Customer: ${s.customer}`});
+  if (s.by) L.push({k: "text", text: `Served by: ${s.by}`});
+  if (s.voided) L.push({k: "center", text: "*** VOIDED ***", b: true});
+  L.push({k: "rule"});
+  for (const i of s.items) L.push({k: "text", text: nm(i), b: true}, {k: "lr", l: `  ${i.qty} × ${peso(i.price)}`, r: peso(i.qty * i.price)});
+  for (const i of s.freebies || []) L.push({k: "lr", l: `FREE: ${i.qty} × ${nm(i)}`, r: "₱0"});
+  L.push({k: "rule"});
+  if (s.disc) { L.push({k: "lr", l: "Subtotal", r: peso(s.items.reduce((t, i) => t + i.qty * i.price, 0))}, {k: "lr", l: "Discount", r: "−" + peso(s.disc)}); }
+  L.push({k: "total", l: "TOTAL", r: peso(s.total)});
+  if (s.deposit) L.push({k: "lr", l: s.depMethod === PJ.EXCHANGE ? "Exchange credit" : "Deposit (pre-order)", r: peso(s.deposit)});
+  if (s.paid - (s.deposit || 0) > 0) L.push({k: "lr", l: `Paid${s.method ? " (" + s.method + ")" : ""}`, r: peso(s.paid - (s.deposit || 0))});
+  if (s.tendered) L.push({k: "lr", l: "Cash received", r: peso(s.tendered)}, {k: "lr", l: "Change", r: peso(s.change || 0)});
+  for (const rt of D.retBySale.get(s.id) || []) { L.push({k: "rule"}, {k: "text", text: `RETURNED ${fdate(rt.date)}`, b: true}); for (const i of rt.items) L.push({k: "text", text: `  ${i.qty} × ${nm(i)}`});
+    if (rt.toUtang) L.push({k: "lr", l: "  Off balance", r: peso(rt.toUtang)}); if (rt.refund) L.push({k: "lr", l: `  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}`, r: peso(rt.refund)}); }
+  if (left > 0) L.push({k: "lr", l: "Balance due", r: peso(left), b: true});
+  L.push({k: "rule"});
+  const ft = cleanFooter(D.settings.receiptFooter) || "Thank you!";
+  L.push({k: "center", text: ft});
+  if (!/sealed for better play/i.test(ft)) L.push({k: "center", text: "— Sealed for better play —", i: true});
+  return L;
+}
+async function printReceiptNow(s) {
+  const c = prnCfg(); const lines = receiptLines(s);
+  try {
+    if (c.rcVia === "direct") { if (!directOK(c.rcConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or pick the print menu or a picture.");
+      toast("Printing…"); await PJPrint.receiptDirect(lines, c.rcPaper, c.rcConn); toast("Receipt printed"); }
+    else if (c.rcVia === "image") await PJPrint.receiptImage(lines, c.rcPaper, "Receipt " + s.no);
+    else await PJPrint.printReceipt(lines, c.rcPaper);
+  } catch (e) { prnError(e); }
+}
+async function autoPrintReceipt(s) {
+  const c = prnCfg(); if (!c.rcAuto || c.rcVia !== "direct" || !directOK(c.rcConn)) return;
+  try { const t = await PJPrint.connect("receipt", c.rcConn, false); if (!t) return toast("Tap Print to connect the receipt printer");
+    await PJPrint.receiptDirect(receiptLines(s), c.rcPaper, c.rcConn); } catch (e) { prnError(e); }
+}
+
+/* ---- price tags screen ---- */
+const tagSel = () => pref.get("tagSel", {});
+const saveTagSel = t => pref.set("tagSel", t);
+function tagRow(p, sel) {
+  const brand = p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? p.brand : "";
+  return {name: p.name, det: [brand, p.model].filter(Boolean).join(" · "), cat: p.category || "", price: p.price, was: sel?.was || "", code: p.sku || "", qty: sel?.q || 0};
+}
+function tagsScreen(D) {
+  const c = prnCfg(); const sel = tagSel(); const q = (U.tagQ || "").trim().toLowerCase();
+  const prods = D.products.filter(p => !p.freebie);
+  const list = prods.filter(p => !q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q));
+  const chosen = prods.filter(p => sel[p.id]?.q > 0); const n = chosen.reduce((t, p) => t + sel[p.id].q, 0);
+  const via = c.lbVia === "direct" ? `straight to the sticker printer (${CONN_LABEL[c.lbConn]})` : c.lbVia === "image" ? "as pictures for the printer's app" : c.media === "a4" ? "with the print menu, on A4 sheets" : "with the print menu, one per label";
+  return `${subHead("Price tags")}
+    <div class="card"><div class="lbl" style="margin-bottom:6px">Look</div>
+      <div class="seg"><button class="chip" data-tlook="mono" aria-pressed="${c.look !== "brand"}">Black on white (sticker printer)</button><button class="chip" data-tlook="brand" aria-pressed="${c.look === "brand"}">Black and green (colour printer)</button></div>
+      <p class="note" style="margin:10px 0 0">Prints ${via}. <button class="link" id="tg-prn">Change</button></p></div>
+    ${chosen.length ? `<div class="card"><div class="section-h" style="margin:0 0 8px"><h2 style="font-size:15px">${n} tag${n === 1 ? "" : "s"} to print</h2><button class="link" id="tg-clear">Clear</button></div>
+      <div class="tagprev">${chosen.slice(0, 8).map(p => `<img data-tagprev="${p.id}" alt="Price tag for ${esc(p.name)}" width="250" height="150">`).join("")}</div>
+      ${chosen.length > 8 ? `<p class="note">+ ${chosen.length - 8} more</p>` : ""}</div>` : ""}
+    <div class="row"><div class="search grow">${ic("search")}<input id="tag-q" type="search" placeholder="Search products" value="${esc(U.tagQ || "")}" autocomplete="off"></div></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="chip" id="tg-all">1 of each in stock</button><button class="chip" id="tg-stock">1 per piece in stock</button></div>
+    ${prods.length ? `<div class="card" style="padding:4px 12px"><div class="list">${list.map(p => { const s = sel[p.id] || {}; const k = s.q || 0;
+      return `<div class="li"><span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span><span class="s num">${peso(p.price)}${p.sku ? " · " + esc(p.sku) : ""} · ${D.stockOf(p.id)} in stock</span>
+        ${k ? `<label class="s" style="display:flex;align-items:center;gap:6px;margin-top:6px">Was ₱ <input class="in-text num" data-twas="${p.id}" inputmode="decimal" value="${esc(s.was || "")}" placeholder="optional" style="width:110px;min-height:36px;padding:6px 10px"></label>` : ""}</span>
+        <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><b class="num" style="min-width:26px;text-align:center;display:inline-block">${k}</b><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
+      : `<div class="empty">No products yet.</div>`}
+    <div style="height:70px"></div>
+    ${n ? `<button class="cartbar" id="tg-print">${ic("printer")}<span class="grow" style="text-align:left">Print ${n} tag${n === 1 ? "" : "s"}</span></button>` : ""}`;
+}
+function bindTags(D) {
+  const c = prnCfg();
+  $$("[data-tlook]").forEach(b => b.onclick = () => { setPrn({look: b.dataset.tlook}); render(); });
+  if ($("#tg-prn")) $("#tg-prn").onclick = () => printerSheet();
+  const qi = $("#tag-q"); if (qi) qi.oninput = () => { U.tagQ = qi.value; render(); };
+  $$("[data-tq]").forEach(b => b.onclick = () => { const [id, d] = b.dataset.tq.split(":"); const t = tagSel(); const k = Math.max(0, (t[id]?.q || 0) + +d);
+    if (k) t[id] = {...(t[id] || {}), q: k}; else delete t[id]; saveTagSel(t); render(); });
+  $$("[data-twas]").forEach(i => i.oninput = () => { const t = tagSel(); if (t[i.dataset.twas]) { t[i.dataset.twas].was = i.value; saveTagSel(t); drawPreviews(D, [i.dataset.twas]); } });
+  if ($("#tg-clear")) $("#tg-clear").onclick = () => { saveTagSel({}); render(); };
+  const bulk = per => { const t = tagSel(); for (const p of D.products) { if (p.freebie) continue; const s = D.stockOf(p.id); if (s > 0) t[p.id] = {...(t[p.id] || {}), q: per ? s : 1}; } saveTagSel(t); render(); };
+  if ($("#tg-all")) $("#tg-all").onclick = () => bulk(false);
+  if ($("#tg-stock")) $("#tg-stock").onclick = () => bulk(true);
+  if ($("#tg-print")) $("#tg-print").onclick = () => printTagsNow(D);
+  drawPreviews(D);
+}
+let prevSeq = 0;
+async function drawPreviews(D, only) {
+  if (!window.PJPrint) return; const seq = ++prevSeq; const sel = tagSel(); const look = prnCfg().look;
+  try { await document.fonts.ready; } catch {}
+  for (const img of $$("[data-tagprev]")) { if (seq !== prevSeq) return; const id = img.dataset.tagprev; if (only && !only.includes(id)) continue;
+    const p = D.P.get(id); if (p) img.src = PJPrint.drawTag(tagRow(p, sel[id]), look, 10).toDataURL("image/png"); }
+}
+async function printTagsNow(D) {
+  const c = prnCfg(); const sel = tagSel();
+  const rows = D.products.filter(p => sel[p.id]?.q > 0).map(p => tagRow(p, sel[p.id]));
+  if (!rows.length) return;
+  try {
+    if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or save pictures for the printer's app.");
+      toast("Sending to the sticker printer…"); const n = await PJPrint.tagsDirect(rows, c.look, c.lbConn, c.lbLang); toast(`${n} tag${n === 1 ? "" : "s"} sent`); }
+    else if (c.lbVia === "image") { const r = await PJPrint.tagImages(rows, c.look); if (r === "saved") toast("Saved. Open them in the printer's app and set the copies"); }
+    else await PJPrint.printTags(rows, c.look, c.media);
+  } catch (e) { prnError(e); }
+}
+
+/* ---- printers on this phone ---- */
+function printerSheet(warn) {
+  const draw = () => { const c = prnCfg(); const sup = window.PJPrint?.support() || {};
+    const chip = (attr, val, cur, label, dis) => `<button class="chip" data-${attr}="${val}" aria-pressed="${String(cur) === String(val)}" ${dis ? "disabled" : ""}>${label}</button>`;
+    const conns = (attr, cur) => `<div class="lbl" style="margin:10px 0 6px">Connection</div><div class="seg">${["bt", "ble", "usb"].map(k => chip(attr, k, cur, CONN_LABEL[k] + (sup[k] ? "" : " (not on this browser)"), !sup[k])).join("")}</div>`;
+    const st = slot => { const n = window.PJPrint?.connected(slot); return n ? `<span class="badge ok">Connected: ${esc(n)}</span>` : `<span class="badge">Not connected</span>`; };
+    return `${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
+    <div class="card" style="background:var(--surface-2)"><div class="row"><b class="grow">Receipt printer</b>${c.rcVia === "direct" ? st("receipt") : ""}</div>
+      <div class="lbl" style="margin:10px 0 6px">Paper width</div><div class="seg">${chip("rp", 58, c.rcPaper, "58 mm (POS-58)")}${chip("rp", 80, c.rcPaper, "80 mm")}</div>
+      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
+      ${c.rcVia === "direct" ? conns("rc", c.rcConn) + `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
+      <p class="note" style="margin:10px 0 0">${c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
+      <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
+    <div class="card" style="background:var(--surface-2);margin-top:12px"><div class="row"><b class="grow">Sticker printer (price tags)</b>${c.lbVia === "direct" ? st("label") : ""}</div>
+      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
+      ${c.lbVia === "direct" ? conns("lc", c.lbConn) + `<div class="lbl" style="margin:10px 0 6px">Printer language</div><div class="seg">${chip("ll", "tspl", c.lbLang, "TSPL (most label printers)")}${chip("ll", "escpos", c.lbLang, "ESC/POS")}</div>` : ""}
+      ${c.lbVia === "print" ? `<div class="lbl" style="margin:10px 0 6px">Paper</div><div class="seg">${chip("lm", "lbl", c.media, "50 × 30 label roll")}${chip("lm", "a4", c.media, "A4 sheet, 36 per page")}</div>` : ""}
+      <p class="note" style="margin:10px 0 0">${c.lbVia === "direct" ? "Close the printer's own app first (only one app can hold the printer), then tap Test and pick the printer. If nothing prints or it prints garbage, switch the language and test again. Label size 50 × 30 mm with a 2 mm gap." : c.lbVia === "image" ? "Saves one 50 × 30 mm picture per product. Open it in the printer's app (FlashLabel Pro: add a picture to a 50 × 30 label) and set the number of copies there." : "Opens the phone's print menu. Set scale to 100% and margins to none."}</p>
+      <div class="btns" style="margin-top:10px">${c.lbVia === "direct" && window.PJPrint?.connected("label") ? `<button class="btn" id="pr-ldis">Disconnect</button>` : ""}<button class="btn primary" id="pr-ltest">${ic("printer")} Test tag</button></div></div>`; };
+  const sample = {name: "Sample paddle 16mm", det: "Test print · 50 × 30 mm", cat: "Paddle", price: "6500", was: "", code: "TEST-001", qty: 1};
+  const testSale = () => ({id: "test", no: "TEST", at: new Date().toISOString(), date: today(), by: S.member?.name || "", items: [{name: "Test item", qty: 2, price: 250}], total: 500, paid: 500, method: "Cash", tendered: 1000, change: 500});
+  openSheet("Printers on this phone", `<div id="prn"></div>`, b => {
+    const box = $("#prn", b);
+    const paint = () => { box.innerHTML = draw(); wire(); };
+    const wire = () => {
+      const set = (attr, key, conv = v => v) => $$(`[data-${attr}]`, box).forEach(x => x.onclick = () => { setPrn({[key]: conv(x.dataset[attr])}); warn = ""; paint(); });
+      set("rp", "rcPaper", Number); set("rv", "rcVia"); set("rc", "rcConn"); set("ra", "rcAuto", v => v === "1");
+      set("lv", "lbVia"); set("lc", "lbConn"); set("ll", "lbLang"); set("lm", "media");
+      $("#pr-rtest", box).onclick = async () => { await printReceiptNow(testSale()); paint(); };
+      $("#pr-ltest", box).onclick = async () => { const c = prnCfg(); try {
+        if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return toast("Not on this browser", true); await PJPrint.tagsDirect([sample], c.look, c.lbConn, c.lbLang); toast("Test tag sent"); }
+        else if (c.lbVia === "image") await PJPrint.tagImages([sample], c.look); else await PJPrint.printTags([sample], c.look, c.media);
+      } catch (e) { prnError(e); } paint(); };
+      if ($("#pr-rdis", box)) $("#pr-rdis", box).onclick = async () => { await PJPrint.disconnect("receipt"); paint(); };
+      if ($("#pr-ldis", box)) $("#pr-ldis", box).onclick = async () => { await PJPrint.disconnect("label"); paint(); };
+    };
+    paint();
+  });
+}
+
 /* ================= events ================= */
 function bind(D) {
   $$("[data-tab]").forEach(b => b.onclick = () => { U.tab = b.dataset.tab; U.sub = null; pref.set("tab", U.tab); if (U.tab === "stock") U.stockF = U.stockF || "all"; render(); });
   $$("[data-go]").forEach(b => b.onclick = () => { U.sub = b.dataset.go; if (U.sub === "team") team = null; history.pushState({sub: 1}, ""); render(); });
   $$("[data-back]").forEach(b => b.onclick = () => history.back());
+  if ($("#m-printers")) $("#m-printers").onclick = () => printerSheet();
+  if (U.sub === "tags") bindTags(D);
   $$("[data-period]").forEach(b => b.onclick = () => { U.period = b.dataset.period; render(); });
   $$("[data-stockf]").forEach(b => b.onclick = () => { U.stockF = b.dataset.stockf; U.tab = "stock"; U.sub = null; render(); });
   $$("[data-cat]").forEach(b => b.onclick = () => { U.sellCat = b.dataset.cat; render(); });
