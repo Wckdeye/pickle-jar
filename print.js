@@ -111,6 +111,15 @@ function drawTag(r, look, dpmm = 8) {
   return cv;
 }
 const toBlob = cv => new Promise(r => cv.toBlob(r, "image/png"));
+async function pngAtDpi(cv, dpm = 24000) { // PNG that records its dpi (24 dots/mm = 610 dpi), so printer apps keep it at 50 × 30 mm
+  const b = new Uint8Array(await (await toBlob(cv)).arrayBuffer());
+  const crc = d => { let c = 0xFFFFFFFF; for (const x of d) c = CRCT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const be = n => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const body = new Uint8Array([..."pHYs"].map(c => c.charCodeAt(0)).concat(be(dpm), be(dpm), [1]));
+  const chunk = new Uint8Array([...be(9), ...body, ...be(crc(body))]);
+  const at = 8 + 25; // after the signature and IHDR
+  return new Blob([b.slice(0, at), chunk, b.slice(at)], {type: "image/png"});
+}
 const slug = s => String(s || "tag").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "tag";
 async function shareFiles(files, title) {
   try { if (navigator.canShare && navigator.canShare({files})) { await navigator.share({files, title}); return "shared"; } }
@@ -122,7 +131,7 @@ async function shareFiles(files, title) {
 async function tagImages(rows, look) {
   await fontsReady();
   const files = [];
-  for (const r of rows) { const b = await toBlob(drawTag(r, look)); files.push(new File([b], `Price tag - ${slug(r.name)}${r.code ? " - " + slug(r.code) : ""}.png`, {type: "image/png"})); }
+  for (const r of rows) { const b = await pngAtDpi(drawTag(r, look, 24), 24000); files.push(new File([b], `Price tag - ${slug(r.name)}${r.code ? " - " + slug(r.code) : ""}.png`, {type: "image/png"})); }
   return shareFiles(files, "Price tags");
 }
 
@@ -313,5 +322,38 @@ async function tagsDirect(rows, look, kind, lang) {
   return {n, lang, name: t.name};
 }
 
-window.PJPrint = {yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
+/* PDF: one 50 × 30 mm page per tag (copies repeat the page). Opens in FlashLabel Pro or any PDF app. */
+function pdfBytes(pages) { // pages: [{jpeg: Uint8Array, w, h (px)}], page size 50 × 30 mm
+  const enc = new TextEncoder(); const parts = []; const offs = []; let len = 0;
+  const put = x => { const b = typeof x === "string" ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const PW = 50 / 25.4 * 72, PH = 30 / 25.4 * 72;
+  const imgs = [...new Set(pages.map(p => p.img))]; const nImg = imgs.length;
+  // object numbers: 1 catalog, 2 pages, 3.. images, then page + content pairs
+  const imgObj = i => 3 + i, pageObj = k => 3 + nImg + k * 2, contObj = k => 4 + nImg + k * 2;
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); for (const b of [].concat(body)) put(b); put("\nendobj\n"); };
+  put("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, k) => pageObj(k) + " 0 R").join(" ")}] >>`);
+  imgs.forEach((im, i) => obj(imgObj(i), [`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpeg.length} >>\nstream\n`, im.jpeg, "\nendstream"]));
+  pages.forEach((p, k) => { const i = imgs.indexOf(p.img); const c = `q ${PW.toFixed(3)} 0 0 ${PH.toFixed(3)} 0 0 cm /Im${i} Do Q`;
+    obj(pageObj(k), `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW.toFixed(3)} ${PH.toFixed(3)}] /Resources << /XObject << /Im${i} ${imgObj(i)} 0 R >> >> /Contents ${contObj(k)} 0 R >>`);
+    obj(contObj(k), [`<< /Length ${c.length} >>\nstream\n`, c, "\nendstream"]); });
+  const n = 3 + nImg + pages.length * 2; const x = len;
+  put(`xref\n0 ${n}\n0000000000 65535 f \n`); for (let i = 1; i < n; i++) put(String(offs[i]).padStart(10, "0") + " 00000 n \n");
+  put(`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  const out = new Uint8Array(len); let k = 0; for (const b of parts) { out.set(b, k); k += b.length; } return out;
+}
+async function tagsPDF(rows, look) {
+  await fontsReady(); const pages = [];
+  for (const r of rows) { const q = Math.max(0, parseInt(r.qty) || 0); if (!q) continue;
+    const cv = drawTag(r, look, 24); const b64 = cv.toDataURL("image/jpeg", 0.97).split(",")[1]; const bin = atob(b64);
+    const img = {jpeg: Uint8Array.from(bin, c => c.charCodeAt(0)), w: cv.width, h: cv.height};
+    for (let k = 0; k < q; k++) pages.push({img}); }
+  if (!pages.length) return "none";
+  const d = new Date(); const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const f = new File([pdfBytes(pages)], `Pickle Jar price tags ${stamp} (${pages.length}).pdf`, {type: "application/pdf"});
+  return shareFiles([f], "Price tags");
+}
+
+window.PJPrint = {tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
 })();
