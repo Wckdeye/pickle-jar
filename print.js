@@ -306,6 +306,12 @@ async function yplProbe(t) {
   return "";
 }
 
+// receipt through the free RawBT app (Android): it holds the Bluetooth link to POS-58 style printers
+async function receiptRawBT(lines, paper) {
+  await fontsReady(); const bytes = escposImage(drawReceipt(lines, paper));
+  let bin = ""; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  location.href = "intent:base64," + btoa(bin) + "#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+}
 // receipt straight to the printer
 async function receiptDirect(lines, paper, kind) {
   const t = await connect("receipt", kind); await fontsReady();
@@ -355,5 +361,5 @@ async function tagsPDF(rows, look) {
   return shareFiles([f], "Price tags", true);
 }
 
-window.PJPrint = {tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
+window.PJPrint = {receiptRawBT, tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
 })();
