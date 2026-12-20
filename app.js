@@ -1565,7 +1565,7 @@ function importScreen(D) {
 
 /* ================= printing: price tags + receipts ================= */
 const cleanFooter = f => String(f || "").replace(/serve something fresh\.?/gi, "").replace(/\s{2,}/g, " ").trim();
-const PRN_DEFAULT = {rcPaper: 58, rcVia: "direct", rcConn: "bt", rcAuto: false, lbVia: "direct", lbConn: "ble", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
+const PRN_DEFAULT = {rcPaper: 58, rcVia: "direct", rcConn: "bt", rcAuto: false, lbVia: "direct", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
 const prnCfg = () => ({...PRN_DEFAULT, ...pref.get("printer", {})});
 const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch});
 const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
@@ -1637,7 +1637,7 @@ function tagsScreen(D) {
     ${c.lbVia === "direct" ? (() => { const nm = window.PJPrint?.connected("label");
       return `<div class="card" style="${nm ? "" : "border:1.5px solid var(--warn)"}"><div class="row"><span class="grow"><b style="display:block">Sticker printer</b><span class="s ${nm ? "good" : "warn"}">${nm ? "Connected: " + esc(nm) : "Not connected"}</span></span>
         <button class="btn ${nm ? "" : "primary"}" id="tg-conn">${nm ? "Reconnect" : "Connect"}</button></div>
-        ${nm ? "" : `<p class="note" style="margin:8px 0 0">Turn the printer on and close FlashLabel Pro, then tap Connect and pick the printer from the list. Not in the list? <button class="link" id="tg-other">Try the other Bluetooth type</button></p>`}</div>`; })() : ""}
+        ${nm ? "" : `<p class="note" style="margin:8px 0 0">Turn the printer on and close FlashLabel Pro, then tap Connect and pick the printer (for example Y50_12FD) from the list. If the list is empty, first pair the printer in the phone's Bluetooth settings. Not in the list? <button class="link" id="tg-other">Try the other Bluetooth type</button></p>`}</div>`; })() : ""}
     ${chosen.length ? `<div class="card"><div class="section-h" style="margin:0 0 8px"><h2 style="font-size:15px">${n} tag${n === 1 ? "" : "s"} to print</h2><button class="link" id="tg-clear">Clear</button></div>
       <div class="tagprev">${chosen.slice(0, 8).map(p => `<img data-tagprev="${p.id}" alt="Price tag for ${esc(p.name)}" width="250" height="150">`).join("")}</div>
       ${chosen.length > 8 ? `<p class="note">+ ${chosen.length - 8} more</p>` : ""}</div>` : ""}

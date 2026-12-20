@@ -305,7 +305,7 @@ async function receiptDirect(lines, paper, kind) {
 // tags straight to the label printer; lang "auto" | "ypl" | "tspl" | "escpos". Returns {n, lang} (lang = the one used)
 async function tagsDirect(rows, look, kind, lang) {
   const t = await connect("label", kind); await fontsReady(); let n = 0;
-  if (lang === "auto") lang = t.lang || (t.lang = (await yplProbe(t).catch(() => "")) ? "ypl" : "tspl");
+  if (lang === "auto") lang = t.lang || (t.lang = /^Y\d/i.test(t.name) || (await yplProbe(t).catch(() => "")) ? "ypl" : "tspl");
   for (const r of rows) { const q = Math.max(0, parseInt(r.qty) || 0); if (!q) continue; const cv = drawTag(r, look, 8);
     if (lang === "ypl") { for (let k = 0; k < q; k++) { await t.write(yplJob(cv, (8 + n) & 255)); await sleep(1500); n++; } }
     else if (lang === "escpos") { for (let k = 0; k < q; k++) { await t.write(escposImage(cv, 0)); n++; } }
