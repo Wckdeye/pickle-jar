@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.3";
+const VERSION = "3.6.4";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1654,9 +1654,7 @@ function tagsScreen(D) {
         <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><input class="in-text num" data-tqn="${p.id}" inputmode="numeric" value="${k || ""}" placeholder="0" aria-label="Number of tags" style="width:52px;min-height:40px;padding:6px;text-align:center"><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
       : `<div class="empty">No products yet.</div>`}
     <div style="height:70px"></div>
-    ${n ? (c.lbVia === "pdf" || c.lbVia === "image"
-      ? `<div class="cartbar" style="padding:8px;gap:8px;background:var(--surface);border:1px solid var(--line)"><button class="btn primary grow" id="tg-pdf" style="min-height:48px">${ic("download")} PDF · ${n} tag${n === 1 ? "" : "s"}</button><button class="btn grow" id="tg-img" style="min-height:48px">${ic("download")} Images</button></div>`
-      : `<button class="cartbar" id="tg-print">${ic("printer")}<span class="grow" style="text-align:left">Print ${n} tag${n === 1 ? "" : "s"}</span></button>`) : ""}`;
+    ${n ? `<div class="cartbar" style="padding:8px;gap:8px;background:var(--surface);border:1px solid var(--line)"><button class="btn primary grow" id="tg-pdf" style="min-height:48px">${ic("download")} PDF · ${n} tag${n === 1 ? "" : "s"}</button><button class="btn" id="tg-img" style="min-height:48px">${ic("download")} Images</button><button class="btn" id="tg-print" style="min-height:48px" aria-label="Print straight to the printer">${ic("printer")}</button></div>` : ""}`;
 }
 function bindTags(D) {
   const c = prnCfg();
@@ -1675,8 +1673,8 @@ function bindTags(D) {
   if ($("#tg-all")) $("#tg-all").onclick = () => bulk(false);
   if ($("#tg-stock")) $("#tg-stock").onclick = () => bulk(true);
   if ($("#tg-print")) $("#tg-print").onclick = () => printTagsNow(D);
-  if ($("#tg-pdf")) $("#tg-pdf").onclick = () => { setPrn({lbVia: "pdf"}); printTagsNow(D); };
-  if ($("#tg-img")) $("#tg-img").onclick = () => { setPrn({lbVia: "image"}); printTagsNow(D); };
+  if ($("#tg-pdf")) $("#tg-pdf").onclick = () => printTagsNow(D, "pdf");
+  if ($("#tg-img")) $("#tg-img").onclick = () => printTagsNow(D, "image");
   drawPreviews(D);
 }
 let prevSeq = 0;
@@ -1717,8 +1715,8 @@ function savedHelp(what) {
     <li>Set the label size to <b>50 × 30 mm</b> and print.${what === "PDF" ? " Each page is one tag, already in order with the copies." : " Set the number of copies there."}</li></ol>
     <div class="btns" style="margin-top:14px"><button class="btn primary" data-x>Got it</button></div>`);
 }
-async function printTagsNow(D) {
-  const c = prnCfg(); const sel = tagSel();
+async function printTagsNow(D, how) {
+  const c = prnCfg(); if (how) c.lbVia = how; else if (c.lbVia === "pdf" || c.lbVia === "image") c.lbVia = "direct"; const sel = tagSel();
   const rows = D.products.filter(p => sel[p.id]?.q > 0).map(p => tagRow(p, sel[p.id]));
   if (!rows.length) return;
   try {
