@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.5";
+const VERSION = "3.6.6";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -635,7 +635,7 @@ async function completeSale() {
       else if (ph && !k.rec.phone) await PJ.put("customer", {...PJ.get(k.rec.id).data, phone: ph}, k.rec.id); }
     if (c.preorder) { const pr = PJ.get(c.preorder); if (pr) await PJ.put("preorder", {...pr.data, status: "done", saleId: rec.id, doneAt: today()}, c.preorder); }
     U.cart = newCart(); saveCart(); closeSheet(true); buzz([20, 40, 20]);
-    render(); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true); autoPrintReceipt({id: rec.id, ...data});
+    render(); autoPrintReceipt({id: rec.id, ...data}); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true);
   } finally { saving = false; }
 }
 function receiptText(s) {
@@ -672,7 +672,7 @@ function receiptSheet(s, fresh) {
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${own && !s.voided ? ` · profit <b class="gold num">${peso(profit)}</b>` : ""}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} Print</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn${fresh ? " primary" : ""}" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
@@ -1565,7 +1565,7 @@ function importScreen(D) {
 
 /* ================= printing: price tags + receipts ================= */
 const cleanFooter = f => String(f || "").replace(/serve something fresh\.?/gi, "").replace(/\s{2,}/g, " ").trim();
-const PRN_DEFAULT = {rcPaper: 58, rcVia: "rawbt", rcConn: "bt", rcAuto: false, lbVia: "pdf", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
+const PRN_DEFAULT = {rcPaper: 58, rcVia: "rawbt", rcConn: "bt", rcAuto: true, lbVia: "pdf", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
 const prnCfg = () => { const s = pref.get("printer", {}); return {...PRN_DEFAULT, ...s, ...(s.rc2 ? {} : {rcVia: "rawbt"})}; };
 const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch, rc2: true});
 const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
@@ -1614,7 +1614,9 @@ async function printReceiptNow(s) {
   } catch (e) { prnError(e); }
 }
 async function autoPrintReceipt(s) {
-  const c = prnCfg(); if (!c.rcAuto || c.rcVia !== "direct" || !directOK(c.rcConn)) return;
+  const c = prnCfg(); if (!c.rcAuto) return;
+  if (c.rcVia === "rawbt") { if (/android/i.test(navigator.userAgent)) PJPrint.receiptRawBT(receiptLines(s), c.rcPaper).catch(() => {}); return; }
+  if (c.rcVia !== "direct" || !directOK(c.rcConn)) return;
   try { const t = await PJPrint.connect("receipt", c.rcConn, false); if (!t) return toast("Tap Print to connect the receipt printer");
     await PJPrint.receiptDirect(receiptLines(s), c.rcPaper, c.rcConn); } catch (e) { prnError(e); }
 }
@@ -1740,8 +1742,9 @@ function printerSheet(warn) {
     <div class="card" style="background:var(--surface-2)"><div class="row"><b class="grow">Receipt printer</b>${c.rcVia === "direct" ? st("receipt") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">Paper width</div><div class="seg">${chip("rp", 58, c.rcPaper, "58 mm (POS-58)")}${chip("rp", 80, c.rcPaper, "80 mm")}</div>
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "rawbt", c.rcVia, "RawBT app (recommended)")}${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
-      ${c.rcVia === "direct" ? conns("rc", c.rcConn) + `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
-      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, Print sends receipts there by itself." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
+      ${c.rcVia === "direct" ? conns("rc", c.rcConn) : ""}
+      ${c.rcVia === "direct" || c.rcVia === "rawbt" ? `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
+      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, receipts print by themselves after each sale (or tap Print on any receipt). If RawBT isn't installed, Print opens its Play Store page. Do this setup on every phone that sells." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
       <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}${c.rcVia === "direct" ? `<button class="btn" id="pr-rconn">Connect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
     <div class="card" style="background:var(--surface-2);margin-top:12px"><div class="row"><b class="grow">Sticker printer (price tags)</b>${c.lbVia === "direct" ? st("label") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "pdf", c.lbVia, "PDF for its app")}${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
