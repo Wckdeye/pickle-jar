@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.6.6";
+const VERSION = "3.6.7";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1023,6 +1023,7 @@ function moreScreen(D) {
       <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
       ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
       <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
+      ${needChrome() ? `<a class="btn block" href="${chromeLink()}" style="margin-top:10px;border-color:var(--warn)">Printing needs Chrome · Open in Chrome</a>` : ""}
       <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this phone</button>
       <div class="lbl" style="margin:14px 0 6px">Look on this phone</div>
       <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
@@ -1570,6 +1571,12 @@ const prnCfg = () => { const s = pref.get("printer", {}); return {...PRN_DEFAULT
 const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch, rc2: true});
 const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
 const CONN_LABEL = {bt: "Bluetooth", ble: "Bluetooth LE", usb: "USB"};
+// Classic Bluetooth printers (POS-58, Y50) need Web Serial, which only Chrome has on Android
+const needChrome = () => /android/i.test(navigator.userAgent) && !navigator.serial;
+const chromeLink = () => `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`;
+const chromeCard = () => needChrome() ? `<div class="card" style="border:1.5px solid var(--warn)"><b style="display:block">Open the app in Chrome to print</b>
+  <p class="note" style="margin:6px 0 10px;color:var(--ink)">${/SamsungBrowser/i.test(navigator.userAgent) ? "Samsung Internet" : "This browser"} can't talk to Bluetooth printers. Chrome can. Open the app in Chrome, sign in once, then add it to the home screen from Chrome's ⋮ menu and use that icon from now on.</p>
+  <a class="btn primary block" href="${chromeLink()}">Open in Chrome</a></div>` : "";
 function prnError(e) {
   if (!e || e.name === "AbortError") return;
   if (e.name === "NotFoundError") return toast("No printer picked. Turn the printer on, close its own app, then tap Connect again.", true);
@@ -1641,6 +1648,7 @@ function tagsScreen(D) {
     <div class="card"><div class="lbl" style="margin-bottom:6px">Look</div>
       <div class="seg"><button class="chip" data-tlook="mono" aria-pressed="${c.look !== "brand"}">Black on white (sticker printer)</button><button class="chip" data-tlook="brand" aria-pressed="${c.look === "brand"}">Black and green (colour printer)</button></div>
       <p class="note" style="margin:10px 0 0">Prints ${via}. <button class="link" id="tg-prn">Printer settings</button></p></div>
+    ${chromeCard()}
     ${c.lbVia === "direct" ? (() => { const nm = window.PJPrint?.connected("label");
       return `<div class="card" style="${nm ? "" : "border:1.5px solid var(--warn)"}"><div class="row"><span class="grow"><b style="display:block">Sticker printer</b><span class="s ${nm ? "good" : "warn"}">${nm ? "Connected: " + esc(nm) : "Not connected"}</span></span>
         <button class="btn ${nm ? "" : "primary"}" id="tg-conn">${nm ? "Reconnect" : "Connect"}</button></div>
@@ -1738,7 +1746,7 @@ function printerSheet(warn) {
     const chip = (attr, val, cur, label, dis) => `<button class="chip" data-${attr}="${val}" aria-pressed="${String(cur) === String(val)}" ${dis ? "disabled" : ""}>${label}</button>`;
     const conns = (attr, cur) => `<div class="lbl" style="margin:10px 0 6px">Connection</div><div class="seg">${["bt", "ble", "usb"].map(k => chip(attr, k, cur, CONN_LABEL[k] + (sup[k] ? "" : " (not on this browser)"), !sup[k])).join("")}</div>`;
     const st = slot => { const n = window.PJPrint?.connected(slot); return n ? `<span class="badge ok">Connected: ${esc(n)}</span>` : `<span class="badge">Not connected</span>`; };
-    return `${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
+    return `${chromeCard() ? `<div style="margin-bottom:12px">${chromeCard()}</div>` : ""}${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
     <div class="card" style="background:var(--surface-2)"><div class="row"><b class="grow">Receipt printer</b>${c.rcVia === "direct" ? st("receipt") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">Paper width</div><div class="seg">${chip("rp", 58, c.rcPaper, "58 mm (POS-58)")}${chip("rp", 80, c.rcPaper, "80 mm")}</div>
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "rawbt", c.rcVia, "RawBT app (recommended)")}${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
