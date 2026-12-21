@@ -150,6 +150,7 @@ async function boot() {
   catch { failed = true; }
   if (session) await enter(session.user, cached);
   else if (cached && (failed || navigator.onLine === false)) { S.user = {id: cached.user_id, email: cached.email}; S.member = cached; U.offline = true; }
+  if (S.member?.role === "staff") U.tab = "sell"; // staff phones open on the Sale screen
   booted = true; render();
   S.api.onAuth(async (ev, s) => {
     if (ev === "PASSWORD_RECOVERY") { if (s) await enter(s.user, cached); render(); newPasswordSheet(); return; }
@@ -316,6 +317,7 @@ function needsYou(D) {
   if (added.length) A.push({n: added.length, cls: "ok", t: `Stock added by staff — check it`, s: `${[...new Set(added.map(c => c.by))].join(", ")} · already in stock` + (addN ? ` · ${addN} new item${addN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
   const pendCounts = pendAll.filter(c => !c.live); const newN = pendCounts.reduce((t, c) => t + (c.newItems || []).length, 0);
   if (pendCounts.length) A.push({n: pendCounts.length, t: `Staff stock update${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", ") + (newN ? ` · ${newN} new item${newN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
+  const pc = priceChanges(D); if (pc.length) A.push({n: pc.length, t: `Price${pc.length > 1 ? "s" : ""} changed by staff`, s: pc.map(s => s.priceChanged.map(x => `${x.name} ${peso(x.from)} → ${peso(x.to)}`).join(", ")).join(" · "), act: "review-prices"});
   const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
   const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
   if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Short at closing this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
@@ -372,6 +374,17 @@ function staffHome(D) {
   <section class="card"><div class="row"><span class="grow"><b>End of day</b><div class="note">${closedToday ? `Closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count the drawer before going home."}</div></span>${closedToday ? `<span class="badge ok">Done</span>` : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>
   <section class="card"><div class="section-h"><h2>Today's sales</h2><button class="link" data-go="sales">All</button></div>
     ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section>`;
+}
+const priceChanges = D => D.sales.filter(s => !s.voided && (s.priceChanged || []).length && !s.priceSeen);
+function priceChangeSheet() {
+  const list = priceChanges(PJ.derive());
+  if (!list.length) return closeSheet(true);
+  openSheet("Prices changed by staff", `<p class="note" style="margin-top:-6px">Staff sold these at a different price from the one in the app.</p>
+    <div class="list">${list.map(s => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="t" style="display:block">${s.priceChanged.map(x => `${esc(x.name)}: <span class="muted num">${peso(x.from)}</span> → <b class="${x.to < x.from ? "warn" : "good"} num">${peso(x.to)}</b>`).join("<br>")}</span>
+      <span class="s" style="display:block">#${esc(s.no)} · ${fdate(s.date)} ${s.at ? ftime(s.at) : ""} · by ${esc(s.by)}${s.customer ? " · " + esc(s.customer) : ""}</span></span>
+      <button class="btn" data-pseen="${s.id}" style="min-height:38px;padding:6px 12px">OK</button></div>`).join("")}</div>`, b => {
+    $$("[data-pseen]", b).forEach(x => x.onclick = async () => { const rec = PJ.get(x.dataset.pseen); await PJ.put("sale", {...rec.data, priceSeen: true, priceSeenBy: S.member.name || S.member.email}, rec.id); priceChangeSheet(); });
+  });
 }
 function utangApprovalSheet() {
   const D = PJ.derive(); const list = D.sales.filter(s => s.utangApproval === "pending");
@@ -479,10 +492,10 @@ function sellResults(D) {
   return `<div class="pgrid">${items.map(p => {
     const q = D.stockOf(p.id); const inCart = U.cart.items.filter(i => i.pid === p.id).reduce((t, i) => t + i.qty, 0);
     return `<button class="pcard ${q <= 0 ? "out" : ""}" data-add="${p.id}" aria-label="Add ${esc(pname(p))}">${inCart ? `<span class="incart">${inCart}</span>` : ""}
-      ${tileBadge(p, D)}<span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="ph">${cic(p.category, 40)}<span>${esc(initials(p.brand || p.name))}</span></span>`}</span>
+      ${tileBadge(p, D)}<span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="ph">${cic(p.category, 30)}<span>${esc(initials(p.brand || p.name))}</span></span>`}</span>
       <span class="nm">${esc(pname(p))}</span>
       ${(p.variants || []).length ? `<span>${p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${D.stockOf(p.id, v.name)}</span>`).join("")}</span>` : ""}
-      <span class="row" style="margin-top:auto"><span class="pr grow">${peso(p.price)}</span><span class="badge ${q <= 0 ? "out" : q <= (+p.low || 0) ? "low" : ""}">${q <= 0 ? "Out" : q + " left"}</span></span></button>`;
+      <span class="pbot"><span class="pr">${peso(p.price)}</span><span class="badge ${q <= 0 ? "out" : q <= (+p.low || 0) ? "low" : ""}">${q <= 0 ? "Out" : q + " left"}</span></span></button>`;
   }).join("")}</div>`;
 }
 function addToCart(pid, v, list = "items") {
@@ -547,8 +560,9 @@ function checkoutSheet() {
       const tender = num(c.tendered); const change = r2(tender - due);
       const quick = [...new Set([due, Math.ceil(due / 100) * 100, Math.ceil(due / 500) * 500, Math.ceil(due / 1000) * 1000].filter(v => v >= due && v > 0))].slice(0, 4);
       co.innerHTML = `
+      <div class="row" style="margin:-8px 0 2px"><span class="grow note">${c.items.reduce((a, i) => a + i.qty, 0)} item${c.items.reduce((a, i) => a + i.qty, 0) === 1 ? "" : "s"}</span><button class="link" id="co-clear" style="color:var(--bad)">Clear sale</button></div>
       <div class="list">${c.items.map((i, k) => { const p = D.P.get(i.pid); const st = D.stockOf(i.pid, (p?.variants || []).length ? i.v : undefined);
-        return `<div class="li co-line">${thumb(p)}<div class="grow"><div class="t ell">${esc(pname(p, i.v))}</div>
+        return `<div class="li co-line">${thumb(p)}<div class="grow"><div class="t co-nm">${esc(pname(p, i.v))}</div>
           <div class="row" style="gap:6px;margin-top:4px"><span class="muted" style="font-size:13px">₱</span><input class="in-text num co-price" id="pr-${k}" data-price="${k}" inputmode="decimal" value="${esc(i.price)}" aria-label="Price">
           ${i.qty > st ? `<span class="badge out">${Math.max(0, st)} in stock</span>` : ""}</div></div>
           <div class="stepper big"><button data-dec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
@@ -576,7 +590,7 @@ function checkoutSheet() {
           <div class="seg" style="margin-bottom:6px">${METHODS.map(m => `<button class="chip" data-dpm="${m}" aria-pressed="${c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}</div>
           <div class="note" id="co-owe">${t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${own ? "" : " — sent to the owner for approval"}.` : ""}</div>` : ""}
         <div class="err" id="co-err" style="margin:6px 0"></div>
-        <div class="btns"><button class="btn" id="co-clear" aria-label="Clear sale">${ic("x")}</button><button class="btn" id="co-show" aria-label="Show customer">${ic("share")}</button><button class="btn primary" id="co-done" style="flex:4;font-size:16px">${doneLabel(t)}</button></div>
+        <div class="btns"><button class="btn co-show" id="co-show">${ic("share")} Show customer</button><button class="btn primary" id="co-done" style="flex:2.2;font-size:16px">${doneLabel(t)}</button></div>
       </div>`;
       wire();
     });
@@ -671,6 +685,8 @@ async function completeSale() {
       ...(c.depMethod === PJ.EXCHANGE && +c.deposit > t.total ? {changeBack: r2(+c.deposit - t.total)} : {}),
       ...(!c.credit && c.method === "Cash" && c.tendered !== "" ? {tendered: r2(num(c.tendered)), change: r2(num(c.tendered) - (t.total - t.dep))} : {}),
       ...(t.owe > 0 && !isOwner() ? {utangApproval: "pending"} : {}),
+      ...(() => { if (isOwner()) return {}; const ch = c.items.map(i => { const p = D.P.get(i.pid); return p && !c.preorder && r2(num(i.price)) !== r2(+p.price || 0) ? {name: pname(p, i.v), from: r2(+p.price || 0), to: r2(num(i.price))} : null; }).filter(Boolean);
+        return ch.length ? {priceChanged: ch} : {}; })(),
       by: S.member.name || S.member.email || "", byId: S.user.id, voided: false
     };
     const rec = await PJ.put("sale", data);
@@ -1882,6 +1898,7 @@ function bind(D) {
   const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = countTotal(); confirmSheet(isOwner() ? "Save counts?" : "Send count to the owner?", isOwner() ? `${n} item${n === 1 ? "" : "s"} will be set to the number you counted.` : `${n} item${n === 1 ? "" : "s"} counted. The owner approves it before stock changes.`, isOwner() ? "Save counts" : "Send", saveCounts); };
   $$("[data-act=review-counts]").forEach(b => b.onclick = () => countReviewSheet());
   $$("[data-act=review-utang]").forEach(b => b.onclick = () => utangApprovalSheet());
+  $$("[data-act=review-prices]").forEach(b => b.onclick = () => priceChangeSheet());
   const per = $("#period"); if (per) per.onchange = () => { U.period = per.value; render(); };
   $$("[data-exp]").forEach(b => b.onclick = () => expenseSheet(D.expenses.find(e => e.id === b.dataset.exp)));
   $$("[data-act=new-po]").forEach(b => b.onclick = () => purchaseSheet(null));
