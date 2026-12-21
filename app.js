@@ -679,7 +679,7 @@ async function completeSale() {
       else if (ph && !k.rec.phone) await PJ.put("customer", {...PJ.get(k.rec.id).data, phone: ph}, k.rec.id); }
     if (c.preorder) { const pr = PJ.get(c.preorder); if (pr) await PJ.put("preorder", {...pr.data, status: "done", saleId: rec.id, doneAt: today()}, c.preorder); }
     U.cart = newCart(); saveCart(); closeSheet(true); buzz([20, 40, 20]);
-    render(); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true); autoPrintReceipt({id: rec.id, ...data});
+    render(); autoPrintReceipt({id: rec.id, ...data}); await sealed(data.total, t.owe > 0); receiptSheet({id: rec.id, ...data}, true);
   } finally { saving = false; }
 }
 function receiptText(s) {
@@ -715,7 +715,7 @@ function receiptSheet(s, fresh) {
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} Print</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn${fresh ? " primary" : ""}" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
@@ -1066,6 +1066,7 @@ function moreScreen(D) {
       <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
       ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
       <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
+      ${needChrome() ? `<a class="btn block" href="${chromeLink()}" style="margin-top:10px;border-color:var(--warn)">Printing needs Chrome · Open in Chrome</a>` : ""}
       <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this phone</button>
       <div class="lbl" style="margin:14px 0 6px">Look on this phone</div>
       <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
@@ -1613,13 +1614,20 @@ function importScreen(D) {
 
 /* ================= printing: price tags + receipts ================= */
 const cleanFooter = f => String(f || "").replace(/serve something fresh\.?/gi, "").replace(/\s{2,}/g, " ").trim();
-const PRN_DEFAULT = {rcPaper: 58, rcVia: "direct", rcConn: "bt", rcAuto: false, lbVia: "direct", lbConn: "ble", lbLang: "tspl", look: "mono", media: "lbl"};
-const prnCfg = () => ({...PRN_DEFAULT, ...pref.get("printer", {})});
-const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch});
+const PRN_DEFAULT = {rcPaper: 58, rcVia: "rawbt", rcConn: "bt", rcAuto: true, lbVia: "pdf", lbConn: "bt", lbLang: "auto", lbOK: "", look: "mono", media: "lbl"};
+const prnCfg = () => { const s = pref.get("printer", {}); return {...PRN_DEFAULT, ...s, ...(s.rc2 ? {} : {rcVia: "rawbt"})}; };
+const setPrn = patch => pref.set("printer", {...prnCfg(), ...patch, rc2: true});
 const directOK = kind => { const s = window.PJPrint?.support() || {}; return !!s[kind]; };
 const CONN_LABEL = {bt: "Bluetooth", ble: "Bluetooth LE", usb: "USB"};
+// Classic Bluetooth printers (POS-58, Y50) need Web Serial, which only Chrome has on Android
+const needChrome = () => /android/i.test(navigator.userAgent) && !navigator.serial;
+const chromeLink = () => `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`;
+const chromeCard = () => needChrome() ? `<div class="card" style="border:1.5px solid var(--warn)"><b style="display:block">Open the app in Chrome to print</b>
+  <p class="note" style="margin:6px 0 10px;color:var(--ink)">${/SamsungBrowser/i.test(navigator.userAgent) ? "Samsung Internet" : "This browser"} can't talk to Bluetooth printers. Chrome can. Open the app in Chrome, sign in once, then add it to the home screen from Chrome's ⋮ menu and use that icon from now on.</p>
+  <a class="btn primary block" href="${chromeLink()}">Open in Chrome</a></div>` : "";
 function prnError(e) {
-  if (!e || e.name === "NotFoundError" || e.name === "AbortError") return; // chooser closed
+  if (!e || e.name === "AbortError") return;
+  if (e.name === "NotFoundError") return toast("No printer picked. Turn the printer on, close its own app, then tap Connect again.", true);
   toast(e.name === "SecurityError" ? "Tap Print again to pick the printer" : (e.message || "Printer didn't answer"), true);
 }
 
@@ -1654,12 +1662,16 @@ async function printReceiptNow(s) {
   try {
     if (c.rcVia === "direct") { if (!directOK(c.rcConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or pick the print menu or a picture.");
       toast("Printing…"); await PJPrint.receiptDirect(lines, c.rcPaper, c.rcConn); toast("Receipt printed"); }
+    else if (c.rcVia === "rawbt") { if (!/android/i.test(navigator.userAgent)) return printerSheet("The RawBT app is for Android phones. On this device, pick the print menu or a picture.");
+      await PJPrint.receiptRawBT(lines, c.rcPaper); }
     else if (c.rcVia === "image") await PJPrint.receiptImage(lines, c.rcPaper, "Receipt " + s.no);
     else await PJPrint.printReceipt(lines, c.rcPaper);
   } catch (e) { prnError(e); }
 }
 async function autoPrintReceipt(s) {
-  const c = prnCfg(); if (!c.rcAuto || c.rcVia !== "direct" || !directOK(c.rcConn)) return;
+  const c = prnCfg(); if (!c.rcAuto) return;
+  if (c.rcVia === "rawbt") { if (/android/i.test(navigator.userAgent)) PJPrint.receiptRawBT(receiptLines(s), c.rcPaper).catch(() => {}); return; }
+  if (c.rcVia !== "direct" || !directOK(c.rcConn)) return;
   try { const t = await PJPrint.connect("receipt", c.rcConn, false); if (!t) return toast("Tap Print to connect the receipt printer");
     await PJPrint.receiptDirect(receiptLines(s), c.rcPaper, c.rcConn); } catch (e) { prnError(e); }
 }
@@ -1671,42 +1683,58 @@ function tagRow(p, sel) {
   const brand = p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? p.brand : "";
   return {name: p.name, det: [brand, p.model].filter(Boolean).join(" · "), cat: p.category || "", price: p.price, was: sel?.was || "", code: p.sku || "", qty: sel?.q || 0};
 }
+function tagList(D) { const q = (U.tagQ || "").trim().toLowerCase();
+  return D.products.filter(p => !p.freebie && (!U.tagCat || p.category === U.tagCat) && (!q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q))); }
 function tagsScreen(D) {
   const c = prnCfg(); const sel = tagSel(); const q = (U.tagQ || "").trim().toLowerCase();
   const prods = D.products.filter(p => !p.freebie);
-  const list = prods.filter(p => !q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q));
+  const cats = [...new Set(prods.map(p => p.category).filter(Boolean))].sort();
+  const list = tagList(D);
   const chosen = prods.filter(p => sel[p.id]?.q > 0); const n = chosen.reduce((t, p) => t + sel[p.id].q, 0);
-  const via = c.lbVia === "direct" ? `straight to the sticker printer (${CONN_LABEL[c.lbConn]})` : c.lbVia === "image" ? "as pictures for the printer's app" : c.media === "a4" ? "with the print menu, on A4 sheets" : "with the print menu, one per label";
+  const via = c.lbVia === "pdf" ? "as a PDF or images, exactly 50 × 30 mm in high resolution (610 dpi), to open in FlashLabel Pro" : c.lbVia === "direct" ? `straight to the sticker printer (${CONN_LABEL[c.lbConn]})` : c.lbVia === "image" ? "as pictures for the printer's app" : c.media === "a4" ? "with the print menu, on A4 sheets" : "with the print menu, one per label";
   return `${subHead("Price tags")}
     <div class="card"><div class="lbl" style="margin-bottom:6px">Look</div>
       <div class="seg"><button class="chip" data-tlook="mono" aria-pressed="${c.look !== "brand"}">Black on white (sticker printer)</button><button class="chip" data-tlook="brand" aria-pressed="${c.look === "brand"}">Black and green (colour printer)</button></div>
-      <p class="note" style="margin:10px 0 0">Prints ${via}. <button class="link" id="tg-prn">Change</button></p></div>
+      <p class="note" style="margin:10px 0 0">Prints ${via}. <button class="link" id="tg-prn">Printer settings</button></p></div>
+    ${chromeCard()}
+    ${c.lbVia === "direct" ? (() => { const nm = window.PJPrint?.connected("label");
+      return `<div class="card" style="${nm ? "" : "border:1.5px solid var(--warn)"}"><div class="row"><span class="grow"><b style="display:block">Sticker printer</b><span class="s ${nm ? "good" : "warn"}">${nm ? "Connected: " + esc(nm) : "Not connected"}</span></span>
+        <button class="btn ${nm ? "" : "primary"}" id="tg-conn">${nm ? "Reconnect" : "Connect"}</button></div>
+        ${nm ? "" : `<p class="note" style="margin:8px 0 0">Turn the printer on and close FlashLabel Pro, then tap Connect and pick the printer (for example Y50_12FD) from the list. If the list is empty, first pair the printer in the phone's Bluetooth settings. Not in the list? <button class="link" id="tg-other">Try the other Bluetooth type</button></p>`}</div>`; })() : ""}
     ${chosen.length ? `<div class="card"><div class="section-h" style="margin:0 0 8px"><h2 style="font-size:15px">${n} tag${n === 1 ? "" : "s"} to print</h2><button class="link" id="tg-clear">Clear</button></div>
       <div class="tagprev">${chosen.slice(0, 8).map(p => `<img data-tagprev="${p.id}" alt="Price tag for ${esc(p.name)}" width="250" height="150">`).join("")}</div>
       ${chosen.length > 8 ? `<p class="note">+ ${chosen.length - 8} more</p>` : ""}</div>` : ""}
     <div class="row"><div class="search grow">${ic("search")}<input id="tag-q" type="search" placeholder="Search products" value="${esc(U.tagQ || "")}" autocomplete="off"></div></div>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="chip" id="tg-all">1 of each in stock</button><button class="chip" id="tg-stock">1 per piece in stock</button></div>
+    ${cats.length > 1 ? `<div class="seg" style="margin-bottom:4px"><button class="chip" data-tcat="" aria-pressed="${!U.tagCat}">All</button>${cats.map(k => `<button class="chip" data-tcat="${esc(k)}" aria-pressed="${U.tagCat === k}">${esc(k)}</button>`).join("")}</div>` : ""}
+    <div class="lbl" style="margin:6px 0 6px">Quick fill${U.tagCat || q ? " (only the items shown)" : ""}</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:0"><button class="chip" id="tg-all">1 tag each</button><button class="chip" id="tg-stock">1 tag per piece in stock</button></div>
     ${prods.length ? `<div class="card" style="padding:4px 12px"><div class="list">${list.map(p => { const s = sel[p.id] || {}; const k = s.q || 0;
       return `<div class="li"><span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span><span class="s num">${peso(p.price)}${p.sku ? " · " + esc(p.sku) : ""} · ${D.stockOf(p.id)} in stock</span>
         ${k ? `<label class="s" style="display:flex;align-items:center;gap:6px;margin-top:6px">Was ₱ <input class="in-text num" data-twas="${p.id}" inputmode="decimal" value="${esc(s.was || "")}" placeholder="optional" style="width:110px;min-height:36px;padding:6px 10px"></label>` : ""}</span>
-        <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><b class="num" style="min-width:26px;text-align:center;display:inline-block">${k}</b><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
+        <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><input class="in-text num" data-tqn="${p.id}" inputmode="numeric" value="${k || ""}" placeholder="0" aria-label="Number of tags" style="width:52px;min-height:40px;padding:6px;text-align:center"><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
       : `<div class="empty">No products yet.</div>`}
     <div style="height:70px"></div>
-    ${n ? `<button class="cartbar" id="tg-print">${ic("printer")}<span class="grow" style="text-align:left">Print ${n} tag${n === 1 ? "" : "s"}</span></button>` : ""}`;
+    ${n ? `<div class="cartbar" style="padding:8px;gap:8px;background:var(--surface);border:1px solid var(--line)"><button class="btn primary grow" id="tg-pdf" style="min-height:48px">${ic("download")} PDF · ${n} tag${n === 1 ? "" : "s"}</button><button class="btn" id="tg-img" style="min-height:48px">${ic("download")} Images</button><button class="btn" id="tg-print" style="min-height:48px" aria-label="Print straight to the printer">${ic("printer")}</button></div>` : ""}`;
 }
 function bindTags(D) {
   const c = prnCfg();
   $$("[data-tlook]").forEach(b => b.onclick = () => { setPrn({look: b.dataset.tlook}); render(); });
   if ($("#tg-prn")) $("#tg-prn").onclick = () => printerSheet();
+  if ($("#tg-conn")) $("#tg-conn").onclick = () => connectLabel(prnCfg().lbConn);
+  if ($("#tg-other")) $("#tg-other").onclick = () => { const k = prnCfg().lbConn === "ble" ? "bt" : "ble"; setPrn({lbConn: k}); connectLabel(k); };
   const qi = $("#tag-q"); if (qi) qi.oninput = () => { U.tagQ = qi.value; render(); };
   $$("[data-tq]").forEach(b => b.onclick = () => { const [id, d] = b.dataset.tq.split(":"); const t = tagSel(); const k = Math.max(0, (t[id]?.q || 0) + +d);
     if (k) t[id] = {...(t[id] || {}), q: k}; else delete t[id]; saveTagSel(t); render(); });
+  $$("[data-tqn]").forEach(i => i.onchange = () => { const t = tagSel(); const k = Math.max(0, Math.min(999, parseInt(i.value) || 0)); if (k) t[i.dataset.tqn] = {...(t[i.dataset.tqn] || {}), q: k}; else delete t[i.dataset.tqn]; saveTagSel(t); render(); });
   $$("[data-twas]").forEach(i => i.oninput = () => { const t = tagSel(); if (t[i.dataset.twas]) { t[i.dataset.twas].was = i.value; saveTagSel(t); drawPreviews(D, [i.dataset.twas]); } });
   if ($("#tg-clear")) $("#tg-clear").onclick = () => { saveTagSel({}); render(); };
-  const bulk = per => { const t = tagSel(); for (const p of D.products) { if (p.freebie) continue; const s = D.stockOf(p.id); if (s > 0) t[p.id] = {...(t[p.id] || {}), q: per ? s : 1}; } saveTagSel(t); render(); };
+  $$("[data-tcat]").forEach(b => b.onclick = () => { U.tagCat = b.dataset.tcat; render(); });
+  const bulk = per => { const t = tagSel(); let k = 0; for (const p of tagList(D)) { const s = D.stockOf(p.id); if (per && s <= 0) continue; t[p.id] = {...(t[p.id] || {}), q: per ? s : 1}; k++; } saveTagSel(t); toast(`${k} product${k === 1 ? "" : "s"} added`); render(); };
   if ($("#tg-all")) $("#tg-all").onclick = () => bulk(false);
   if ($("#tg-stock")) $("#tg-stock").onclick = () => bulk(true);
   if ($("#tg-print")) $("#tg-print").onclick = () => printTagsNow(D);
+  if ($("#tg-pdf")) $("#tg-pdf").onclick = () => printTagsNow(D, "pdf");
+  if ($("#tg-img")) $("#tg-img").onclick = () => printTagsNow(D, "image");
   drawPreviews(D);
 }
 let prevSeq = 0;
@@ -1716,14 +1744,46 @@ async function drawPreviews(D, only) {
   for (const img of $$("[data-tagprev]")) { if (seq !== prevSeq) return; const id = img.dataset.tagprev; if (only && !only.includes(id)) continue;
     const p = D.P.get(id); if (p) img.src = PJPrint.drawTag(tagRow(p, sel[id]), look, 10).toDataURL("image/png"); }
 }
-async function printTagsNow(D) {
-  const c = prnCfg(); const sel = tagSel();
+async function connectLabel(kind) {
+  if (!directOK(kind)) return printerSheet("This phone's browser can't connect to printers. Use Chrome on Android, or choose 'Pictures for its app'.");
+  try { await PJPrint.disconnect("label"); const t = await PJPrint.connect("label", kind); toast("Connected: " + t.name); } catch (e) { prnError(e); }
+  render();
+}
+// sends tags; until a language is confirmed on this phone, asks "did it print?" and tries the next language if not
+const LANGS = ["ypl", "tspl", "escpos"];
+async function sendTags(rows, c, tryLang) {
+  const lang = tryLang || (c.lbLang === "auto" ? (c.lbOK || "auto") : c.lbLang);
+  toast("Sending to the sticker printer…");
+  let r; try { r = await PJPrint.tagsDirect(rows, c.look, c.lbConn, lang); } catch (e) { render(); return prnError(e); }
+  render();
+  if (c.lbLang !== "auto" || c.lbOK === r.lang) return toast(`${r.n} tag${r.n === 1 ? "" : "s"} sent`);
+  const tried = [...(sendTags.tried || []), r.lang]; sendTags.tried = tried;
+  openSheet("Did the tag come out?", `<p class="note" style="font-size:14.5px;color:var(--ink)">The app sent the tag to <b>${esc(r.name)}</b>. Check the printer.</p>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="dp-no">No, nothing or garbage</button><button class="btn primary" id="dp-yes">Yes, it printed</button></div>`, b => {
+    $("#dp-yes", b).onclick = () => { setPrn({lbOK: r.lang}); sendTags.tried = []; closeSheet(); toast("Saved. Tags will print this way from now on"); };
+    $("#dp-no", b).onclick = () => { closeSheet(true); const next = LANGS.find(l => !tried.includes(l));
+      if (next) return sendTags(rows.slice(0, 1).map(x => ({...x, qty: 1})), prnCfg(), next);
+      sendTags.tried = []; setPrn({lbVia: "pdf"});
+      openSheet("Use the printer's app instead", `<p class="note" style="font-size:14.5px;color:var(--ink)">This printer doesn't take tags straight from the app. From now on, the button makes a PDF of your tags. Open it in FlashLabel Pro and print it there.</p><div class="btns" style="margin-top:14px"><button class="btn primary" data-x>OK</button></div>`);
+      render(); };
+  });
+}
+function savedHelp(what) {
+  openSheet(`${what === "PDF" ? "PDF" : "Images"} saved to the phone`, `<ol class="note" style="font-size:14.5px;color:var(--ink);padding-left:18px;margin:0">
+    <li>Open <b>FlashLabel Pro</b> the normal way (from the home screen) and connect the printer there.</li>
+    <li>Choose ${what === "PDF" ? "<b>PDF</b> printing (or Import / Document)" : "<b>Image</b> printing (or Picture / Photo)"}, then open <b>Downloads</b> and pick the file${what === "PDF" ? "" : "s"} that start${what === "PDF" ? "s" : ""} with "${what === "PDF" ? "Pickle Jar price tags" : "Price tag"}".</li>
+    <li>Set the label size to <b>50 × 30 mm</b> and print.${what === "PDF" ? " Each page is one tag, already in order with the copies." : " Set the number of copies there."}</li></ol>
+    <div class="btns" style="margin-top:14px"><button class="btn primary" data-x>Got it</button></div>`);
+}
+async function printTagsNow(D, how) {
+  const c = prnCfg(); if (how) c.lbVia = how; else if (c.lbVia === "pdf" || c.lbVia === "image") c.lbVia = "direct"; const sel = tagSel();
   const rows = D.products.filter(p => sel[p.id]?.q > 0).map(p => tagRow(p, sel[p.id]));
   if (!rows.length) return;
   try {
     if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return printerSheet("This phone's browser can't print straight to a printer. Use Chrome on Android, or save pictures for the printer's app.");
-      toast("Sending to the sticker printer…"); const n = await PJPrint.tagsDirect(rows, c.look, c.lbConn, c.lbLang); toast(`${n} tag${n === 1 ? "" : "s"} sent`); }
-    else if (c.lbVia === "image") { const r = await PJPrint.tagImages(rows, c.look); if (r === "saved") toast("Saved. Open them in the printer's app and set the copies"); }
+      await sendTags(rows, c); }
+    else if (c.lbVia === "pdf") { const r = await PJPrint.tagsPDF(rows, c.look); if (r === "saved") savedHelp("PDF"); }
+    else if (c.lbVia === "image") { const r = await PJPrint.tagImages(rows, c.look); if (r === "saved") savedHelp("images"); }
     else await PJPrint.printTags(rows, c.look, c.media);
   } catch (e) { prnError(e); }
 }
@@ -1734,19 +1794,20 @@ function printerSheet(warn) {
     const chip = (attr, val, cur, label, dis) => `<button class="chip" data-${attr}="${val}" aria-pressed="${String(cur) === String(val)}" ${dis ? "disabled" : ""}>${label}</button>`;
     const conns = (attr, cur) => `<div class="lbl" style="margin:10px 0 6px">Connection</div><div class="seg">${["bt", "ble", "usb"].map(k => chip(attr, k, cur, CONN_LABEL[k] + (sup[k] ? "" : " (not on this browser)"), !sup[k])).join("")}</div>`;
     const st = slot => { const n = window.PJPrint?.connected(slot); return n ? `<span class="badge ok">Connected: ${esc(n)}</span>` : `<span class="badge">Not connected</span>`; };
-    return `${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
+    return `${chromeCard() ? `<div style="margin-bottom:12px">${chromeCard()}</div>` : ""}${warn ? `<div class="card" style="border:1.5px solid var(--warn);margin-bottom:12px"><p class="note" style="margin:0;color:var(--ink)">${esc(warn)}</p></div>` : ""}
     <div class="card" style="background:var(--surface-2)"><div class="row"><b class="grow">Receipt printer</b>${c.rcVia === "direct" ? st("receipt") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">Paper width</div><div class="seg">${chip("rp", 58, c.rcPaper, "58 mm (POS-58)")}${chip("rp", 80, c.rcPaper, "80 mm")}</div>
-      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
-      ${c.rcVia === "direct" ? conns("rc", c.rcConn) + `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
-      <p class="note" style="margin:10px 0 0">${c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
-      <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
+      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "rawbt", c.rcVia, "RawBT app (recommended)")}${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
+      ${c.rcVia === "direct" ? conns("rc", c.rcConn) : ""}
+      ${c.rcVia === "direct" || c.rcVia === "rawbt" ? `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
+      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, receipts print by themselves after each sale (or tap Print on any receipt). If RawBT isn't installed, Print opens its Play Store page. Do this setup on every phone that sells." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
+      <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}${c.rcVia === "direct" ? `<button class="btn" id="pr-rconn">Connect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
     <div class="card" style="background:var(--surface-2);margin-top:12px"><div class="row"><b class="grow">Sticker printer (price tags)</b>${c.lbVia === "direct" ? st("label") : ""}</div>
-      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
-      ${c.lbVia === "direct" ? conns("lc", c.lbConn) + `<div class="lbl" style="margin:10px 0 6px">Printer language</div><div class="seg">${chip("ll", "tspl", c.lbLang, "TSPL (most label printers)")}${chip("ll", "escpos", c.lbLang, "ESC/POS")}</div>` : ""}
+      <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "pdf", c.lbVia, "PDF for its app")}${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
+      ${c.lbVia === "direct" ? conns("lc", c.lbConn) + `<div class="lbl" style="margin:10px 0 6px">Printer language</div><div class="seg">${chip("ll", "auto", c.lbLang, "Automatic")}${chip("ll", "ypl", c.lbLang, "YPL")}${chip("ll", "tspl", c.lbLang, "TSPL")}${chip("ll", "escpos", c.lbLang, "ESC/POS")}</div>` : ""}
       ${c.lbVia === "print" ? `<div class="lbl" style="margin:10px 0 6px">Paper</div><div class="seg">${chip("lm", "lbl", c.media, "50 × 30 label roll")}${chip("lm", "a4", c.media, "A4 sheet, 36 per page")}</div>` : ""}
-      <p class="note" style="margin:10px 0 0">${c.lbVia === "direct" ? "Close the printer's own app first (only one app can hold the printer), then tap Test and pick the printer. If nothing prints or it prints garbage, switch the language and test again. Label size 50 × 30 mm with a 2 mm gap." : c.lbVia === "image" ? "Saves one 50 × 30 mm picture per product. Open it in the printer's app (FlashLabel Pro: add a picture to a 50 × 30 label) and set the number of copies there." : "Opens the phone's print menu. Set scale to 100% and margins to none."}</p>
-      <div class="btns" style="margin-top:10px">${c.lbVia === "direct" && window.PJPrint?.connected("label") ? `<button class="btn" id="pr-ldis">Disconnect</button>` : ""}<button class="btn primary" id="pr-ltest">${ic("printer")} Test tag</button></div></div>`; };
+      <p class="note" style="margin:10px 0 0">${c.lbVia === "pdf" ? "Makes one PDF with a 50 × 30 mm page per tag. Share it to FlashLabel Pro (or save it, then open it there) and print." : c.lbVia === "direct" ? "Close the printer's own app first (only one app can hold the printer), then tap Test and pick the printer. If nothing prints or it prints garbage, switch the language and test again. Label size 50 × 30 mm with a 2 mm gap." : c.lbVia === "image" ? "Saves one 50 × 30 mm picture per product. Open it in the printer's app (FlashLabel Pro: add a picture to a 50 × 30 label) and set the number of copies there." : "Opens the phone's print menu. Set scale to 100% and margins to none."}</p>
+      <div class="btns" style="margin-top:10px">${c.lbVia === "direct" && window.PJPrint?.connected("label") ? `<button class="btn" id="pr-ldis">Disconnect</button>` : ""}${c.lbVia === "direct" ? `<button class="btn" id="pr-lconn">Connect</button>` : ""}<button class="btn primary" id="pr-ltest">${ic("printer")} Test tag</button></div></div>`; };
   const sample = {name: "Sample paddle 16mm", det: "Test print · 50 × 30 mm", cat: "Paddle", price: "6500", was: "", code: "TEST-001", qty: 1};
   const testSale = () => ({id: "test", no: "TEST", at: new Date().toISOString(), date: today(), by: S.member?.name || "", items: [{name: "Test item", qty: 2, price: 250}], total: 500, paid: 500, method: "Cash", tendered: 1000, change: 500});
   openSheet("Printers on this phone", `<div id="prn"></div>`, b => {
@@ -1758,9 +1819,12 @@ function printerSheet(warn) {
       set("lv", "lbVia"); set("lc", "lbConn"); set("ll", "lbLang"); set("lm", "media");
       $("#pr-rtest", box).onclick = async () => { await printReceiptNow(testSale()); paint(); };
       $("#pr-ltest", box).onclick = async () => { const c = prnCfg(); try {
-        if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return toast("Not on this browser", true); await PJPrint.tagsDirect([sample], c.look, c.lbConn, c.lbLang); toast("Test tag sent"); }
+        if (c.lbVia === "direct") { if (!directOK(c.lbConn)) return toast("Not on this browser", true); closeSheet(true); return sendTags([sample], c); }
+        else if (c.lbVia === "pdf") await PJPrint.tagsPDF([sample], c.look);
         else if (c.lbVia === "image") await PJPrint.tagImages([sample], c.look); else await PJPrint.printTags([sample], c.look, c.media);
       } catch (e) { prnError(e); } paint(); };
+      if ($("#pr-lconn", box)) $("#pr-lconn", box).onclick = async () => { await connectLabel(prnCfg().lbConn); paint(); };
+      if ($("#pr-rconn", box)) $("#pr-rconn", box).onclick = async () => { try { const t = await PJPrint.connect("receipt", prnCfg().rcConn); toast("Connected: " + t.name); } catch (e) { prnError(e); } paint(); };
       if ($("#pr-rdis", box)) $("#pr-rdis", box).onclick = async () => { await PJPrint.disconnect("receipt"); paint(); };
       if ($("#pr-ldis", box)) $("#pr-ldis", box).onclick = async () => { await PJPrint.disconnect("label"); paint(); };
     };
