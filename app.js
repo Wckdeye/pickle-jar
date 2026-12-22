@@ -141,7 +141,11 @@ const app = $("#app");
 let booted = false;
 
 async function boot() {
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const had = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded && !saving) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register("sw.js").then(r => r.update()).catch(() => {});
+  }
   S.api = window.PJ_API || PJ.supabaseApi();
   await PJ.loadLocal().catch(() => {});
   const cached = await PJ.idb.get("me").catch(() => null);
@@ -161,7 +165,7 @@ async function boot() {
   window.addEventListener("online", () => { U.offline = false; refreshMe(); PJ.syncNow(); });
   window.addEventListener("offline", () => render());
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshMe(); PJ.syncNow(); } });
-  setInterval(() => { if (document.visibilityState === "visible" && S.user) PJ.syncNow(); }, 20000);
+  setInterval(() => { if (document.visibilityState === "visible" && S.user) { PJ.syncNow(); movePhotos().catch(() => {}); } }, 20000);
   S.onAuthLost = async () => { try { const s = await S.api.session(); if (!s) toast("Please sign in again to keep syncing.", true); } catch {} };
 }
 async function enter(user, cached) {
@@ -177,7 +181,8 @@ async function refreshMe() {
   if (!S.user || U.offline) return;
   try { const m = await S.api.me(S.user.id); if (m) { const changed = m.role !== S.member?.role; S.member = m; await PJ.idb.set("me", m); if (changed) { render(); if (["owner", "staff"].includes(m.role)) PJ.syncNow(); } } } catch {}
 }
-async function wipeLocal() { await PJ.idb.wipe().catch(() => {}); S.recs = new Map(); S.user = null; S.member = null; U.cart = newCart(); saveCart(); PJ.loadLocal(); }
+async function wipeLocal() { await PJ.idb.wipe().catch(() => {}); S.recs = new Map(); S.user = null; S.member = null; U.cart = newCart(); saveCart();
+  U.counts = {}; pref.set("counts", {}); U.newItems = []; pref.set("newItems", []); try { localStorage.removeItem(PJ.REFUSED_KEY); } catch {} PJ.loadLocal(); }
 async function signOut() {
   const n = PJ.pendingCount();
   const go = async () => { await S.api.signOut(); await wipeLocal(); U.tab = "home"; U.sub = null; render(); };
@@ -935,12 +940,29 @@ function adjustSheet(p) {
     };
   });
 }
+// upload a photo to file storage when online; offline (or if storage isn't set up) it stays inside the record, and moves later
+let photoStoreOff = false;
+async function storePhoto(data) {
+  if (photoStoreOff || !navigator.onLine || !S.api?.uploadPhoto || !String(data).startsWith("data:")) return data;
+  try { const blob = await (await fetch(data)).blob(); return await S.api.uploadPhoto(blob); }
+  catch (e) { if (/bucket|not found|policy|permission|403|404/i.test(e?.message || "")) photoStoreOff = true; return data; }
+}
+// owner phone: move photos still saved inside product records out to file storage, a few at a time
+let movingPhotos = false;
+async function movePhotos() {
+  if (movingPhotos || photoStoreOff || !isOwner() || !navigator.onLine) return; movingPhotos = true;
+  try { for (const r of PJ.list("product").filter(r => String(r.data.photo || "").startsWith("data:")).slice(0, 5)) {
+      const url = await storePhoto(r.data.photo); if (url.startsWith("data:")) break;
+      const cur = PJ.get(r.id); if (cur && cur.data.photo === r.data.photo) await PJ.put("product", {...cur.data, photo: url}, r.id); } }
+  finally { movingPhotos = false; }
+}
 function compressPhoto(file, max = 480, quality = .72) {
   return new Promise((res, rej) => {
     const img = new Image(); const url = URL.createObjectURL(file);
     img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg", quality)); };
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      const data = c.toDataURL("image/jpeg", quality); storePhoto(data).then(res, () => res(data)); };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Couldn't read that photo")); }; img.src = url;
   });
 }

@@ -65,6 +65,12 @@ function supabaseApi() {
     async me(uid) { return chk(await sb.from("members").select("*").eq("user_id", uid).maybeSingle()); },
     async members() { return chk(await sb.from("members").select("*").order("created_at")); },
     async setRole(uid, role) { chk(await sb.from("members").update({role}).eq("user_id", uid)); },
+    // product photos go to file storage (bucket "photos"), so the shop data stays small; returns the photo's web address
+    async uploadPhoto(blob) {
+      const path = `p/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      chk(await sb.storage.from("photos").upload(path, blob, {contentType: "image/jpeg", cacheControl: "31536000", upsert: false}));
+      return sb.storage.from("photos").getPublicUrl(path).data.publicUrl;
+    },
     async push(rows) { return chk(await sb.from("records").upsert(rows, {onConflict: "id"}).select("id,updated_at")); },
     async pull(since, limit) {
       let q = sb.from("records").select("id,kind,data,deleted,updated_at,updated_by").order("updated_at", {ascending: true}).order("id").limit(limit);
@@ -460,6 +466,9 @@ function report(from, to) {
   for (const rt of d.returns) if (inR(rt.date)) {
     r.returns = (r.returns || 0) + (+rt.value || 0); r.sales -= +rt.value || 0; if (rt.restock) r.cogs -= rt.costBack || 0;
     if (ACCTS.includes(rt.method) && +rt.refund > 0) r.byMethod[rt.method] = (r.byMethod[rt.method] || 0) - rt.refund;
+    const sale = d.allSales.find(x => x.id === rt.saleId); const sub = (sale?.items || []).reduce((t, i) => t + i.qty * i.price, 0) || 1; const ratio = sale ? (+sale.total || 0) / sub : 1;
+    for (const it of rt.items || []) { const e = r.byProduct.get(it.pid); if (!e) continue; const si = (sale?.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || ""));
+      r.units -= +it.qty; e.qty -= +it.qty; e.sales -= it.qty * it.price * ratio; e.profit -= it.qty * (it.price * ratio - (+si?.cost || 0)); }
   }
   for (const p of d.payments) if (inR(p.date)) { r.collected += +p.amount || 0; const m = p.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + +p.amount; }
   for (const e of d.expenses) if (inR(e.date)) { r.expenses += +e.amount || 0; r.expByCat[e.category || "Other"] = (r.expByCat[e.category || "Other"] || 0) + +e.amount; }
@@ -467,7 +476,7 @@ function report(from, to) {
   r.net = r2(r.gross - r.expenses);
   r.margin = r.sales ? r.gross / r.sales * 100 : 0;
   r.moneyIn = r2(Object.values(r.byMethod).reduce((a, b) => a + b, 0));
-  r.top = [...r.byProduct.values()].sort((a, b) => b.sales - a.sales);
+  r.top = [...r.byProduct.values()].filter(e => e.qty > 0).sort((a, b) => b.sales - a.sales);
   return r;
 }
 
