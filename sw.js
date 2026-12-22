@@ -1,7 +1,7 @@
 // The Pickle Jar service worker: the app opens with no internet.
 // Every app file comes from one version's cache, so a phone never mixes old and new files.
 // When this file changes (new VERSION), the new version downloads all files together, then takes over and the page reloads once.
-const VERSION = "pj-v22";
+const VERSION = "pj-v23";
 const SHELL = ["./", "./index.html", "./app.js", "./print.js", "./core.js", "./config.js", "./supabase.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 const APP_FILES = /\/(index\.html|app\.js|print\.js|core\.js|config\.js|supabase\.js|manifest\.webmanifest)?$/;
 
