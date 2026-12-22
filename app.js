@@ -95,7 +95,7 @@ const U = {
   histQ: "", histMonth: today().slice(0, 7), expMonth: today().slice(0, 7), cntQ: "", counts: pref.get("counts", {}), newItems: pref.get("newItems", []), preAll: false, cashMonth: today().slice(0, 7),
   cart: pref.get("cart", null) || newCart(), offline: false
 };
-function newCart() { return {items: [], freebies: [], customer: "", phone: "", tendered: "", open: {}, disc: "", method: "Cash", paid: "", credit: false, notes: "", deposit: 0, depMethod: "", preorder: ""}; }
+function newCart() { return {items: [], freebies: [], customer: "", phone: "", tendered: "", open: {}, disc: "", method: "Cash", split: null, paid: "", credit: false, notes: "", deposit: 0, depMethod: "", preorder: ""}; }
 const saveCart = () => pref.set("cart", U.cart);
 
 /* ================= sheets ================= */
@@ -527,7 +527,7 @@ function sellResults(D) {
     return `<button class="pcard ${q <= 0 ? "out" : ""}" data-add="${p.id}" aria-label="Add ${esc(pname(p))}">${inCart ? `<span class="incart">${inCart}</span>` : ""}
       ${tileBadge(p, D)}<span class="img">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="ph">${cic(p.category, 30)}<span>${esc(initials(p.brand || p.name))}</span></span>`}</span>
       <span class="nm">${esc(pname(p))}</span>
-      ${(p.variants || []).length ? `<span>${p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${D.stockOf(p.id, v.name)}</span>`).join("")}</span>` : ""}
+      ${(p.variants || []).length ? `<span class="vrow">${p.variants.map(v => { const vq = D.stockOf(p.id, v.name); return `<span class="vbtn${vq <= 0 ? " out" : ""}" role="button" tabindex="0" data-addv="${esc(v.name)}" aria-label="Add ${esc(v.name)}, ${vq} left"><i style="background:${esc(v.color || "var(--muted)")}"></i>${esc(v.name)} ${vq}</span>`; }).join("")}</span>` : ""}
       <span class="pbot"><span class="pr">${peso(p.price)}</span><span class="badge ${q <= 0 ? "out" : q <= (+p.low || 0) ? "low" : ""}">${q <= 0 ? "Out" : q + " left"}</span></span></button>`;
   }).join("")}</div>`;
 }
@@ -598,7 +598,7 @@ function checkoutSheet() {
         return `<div class="li co-line">${thumb(p)}<div class="grow"><div class="t co-nm">${esc(pname(p, i.v))}</div>
           <div class="row" style="gap:6px;margin-top:4px"><span class="muted" style="font-size:13px">₱</span><input class="in-text num co-price" id="pr-${k}" data-price="${k}" inputmode="decimal" value="${esc(i.price)}" aria-label="Price">
           ${i.qty > st ? `<span class="badge out">${Math.max(0, st)} in stock</span>` : ""}</div></div>
-          <div class="stepper big"><button data-dec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
+          <div class="stepper big"><button data-dec="${k}" aria-label="Less">−</button><input class="cnt" data-qty="${k}" inputmode="numeric" value="${i.qty}" aria-label="How many"><button data-inc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>
       ${c.freebies.length ? `<div class="list">${c.freebies.map((i, k) => { const p = D.P.get(i.pid); return `<div class="li co-line"><span class="thumb">${ic("gift")}</span><span class="grow"><span class="t">Free: ${esc(pname(p, i.v))}</span></span><div class="stepper big"><button data-fdec="${k}" aria-label="Less">−</button><span>${i.qty}</span><button data-finc="${k}" aria-label="More">+</button></div></div>`; }).join("")}</div>` : ""}
       <button class="link" id="co-more" style="margin:2px 0 6px">${ic("plus")} Add another item</button>
       <div class="chips co-extras">
@@ -615,8 +615,13 @@ function checkoutSheet() {
       <div class="co-foot">
         <div class="row" style="align-items:flex-end"><div class="grow"><div class="eyebrow">Total${t.disc ? ` · ${peso(t.disc)} off` : ""}${t.dep ? ` · ${c.depMethod === PJ.EXCHANGE ? "credit" : "deposit"} ${peso(t.dep)}` : ""}</div>
           <div class="num" id="co-total" style="font-size:30px;font-weight:700;line-height:1.1">${peso(due)}</div></div></div>
-        <div class="paygrid">${METHODS.map(m => `<button class="pay" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}<button class="pay utang" data-credit aria-pressed="${c.credit}">Utang</button></div>
-        ${!c.credit && c.method === "Cash" ? `<div class="tender"><span class="note">Received</span>${quick.map(v => `<button class="chip" data-tend="${v}" aria-pressed="${tender === v}">${v === due ? "Exact" : peso(v)}</button>`).join("")}
+        <div class="paygrid">${METHODS.map(m => `<button class="pay" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}<button class="pay" data-split aria-pressed="${!c.credit && !!c.split}">Split</button><button class="pay utang" data-credit aria-pressed="${c.credit}">Utang</button></div>
+        ${!c.credit && c.split ? (() => { const a2 = Math.min(r2(num(c.split.a2)), due); return `<div class="card" style="background:var(--surface-2);padding:12px;margin:4px 0 8px">
+          <div class="lbl" style="margin-bottom:6px">Second way to pay</div>
+          <div class="seg" style="margin-bottom:8px">${METHODS.filter(m => m !== c.method).map(m => `<button class="chip" data-sp2="${m}" aria-pressed="${c.split.m2 === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}</div>
+          <div class="field" style="margin:0"><label for="co-sp2">Amount by ${esc(c.split.m2 === "Bank transfer" ? "Bank" : c.split.m2)}</label><input class="in-text num" id="co-sp2" inputmode="decimal" value="${esc(c.split.a2)}" placeholder="0"></div>
+          <div class="note" id="co-spn" style="margin-top:8px">${esc(c.method === "Bank transfer" ? "Bank" : c.method)} pays <b class="num">${peso(r2(due - a2))}</b> · ${esc(c.split.m2 === "Bank transfer" ? "Bank" : c.split.m2)} pays <b class="num">${peso(a2)}</b></div></div>`; })()
+        : !c.credit && c.method === "Cash" ? `<div class="tender"><span class="note">Received</span>${quick.map(v => `<button class="chip" data-tend="${v}" aria-pressed="${tender === v}">${v === due ? "Exact" : peso(v)}</button>`).join("")}
           <input class="in-text num" id="co-tend" inputmode="decimal" placeholder="Other" value="${c.tendered && !quick.includes(tender) ? esc(c.tendered) : ""}"></div>
           <div class="change ${c.tendered === "" ? "" : change < 0 ? "bad" : "good"}" id="co-change">${c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`}</div>` : ""}
         ${c.credit ? `<div class="field" style="margin:10px 0 6px"><label for="co-paid">Down payment now (optional)</label><input class="in-text num" id="co-paid" inputmode="decimal" value="${esc(c.paid)}" placeholder="0"></div>
@@ -631,12 +636,18 @@ function checkoutSheet() {
       const c = U.cart; const set = (k, v) => { c[k] = v; saveCart(); };
       $$("[data-inc]", co).forEach(x => x.onclick = () => { c.items[+x.dataset.inc].qty++; saveCart(); buzz(); draw(); });
       $$("[data-dec]", co).forEach(x => x.onclick = () => { const k = +x.dataset.dec; if (--c.items[k].qty <= 0) c.items.splice(k, 1); saveCart(); if (!c.items.length) { closeSheet(); render(); } else draw(); });
+      $$("[data-qty]", co).forEach(x => { x.onfocus = () => x.select();
+        x.oninput = () => { const q = Math.round(num(x.value)); if (q > 0) { c.items[+x.dataset.qty].qty = q; saveCart(); upd(); } };
+        x.onchange = () => { const k = +x.dataset.qty; const q = Math.round(num(x.value)); if (q > 0) c.items[k].qty = q; else c.items.splice(k, 1); saveCart(); if (!c.items.length) { closeSheet(); render(); } else draw(); }; });
       $$("[data-finc]", co).forEach(x => x.onclick = () => { c.freebies[+x.dataset.finc].qty++; saveCart(); draw(); });
       $$("[data-fdec]", co).forEach(x => x.onclick = () => { const k = +x.dataset.fdec; if (--c.freebies[k].qty <= 0) c.freebies.splice(k, 1); saveCart(); draw(); });
       $$("[data-price]", co).forEach(x => x.oninput = () => { c.items[+x.dataset.price].price = x.value; saveCart(); upd(); });
       $$("[data-open]", co).forEach(x => x.onclick = () => { c.open = {...(c.open || {}), [x.dataset.open]: !(c.open || {})[x.dataset.open]}; draw(); const f = $("#co-" + (x.dataset.open === "disc" ? "disc" : x.dataset.open === "cust" ? "cust" : "notes"), co); if (f) f.focus(); });
-      $$("[data-method]", co).forEach(x => x.onclick = () => { c.method = x.dataset.method; c.credit = false; c.paid = ""; c.tendered = ""; saveCart(); draw(); });
-      $("[data-credit]", co).onclick = () => { c.credit = true; c.paid = ""; c.tendered = ""; c.open = {...(c.open || {}), cust: true}; saveCart(); draw(); const f = $("#co-cust", co); if (f && !f.value) f.focus(); };
+      $$("[data-method]", co).forEach(x => x.onclick = () => { c.method = x.dataset.method; c.credit = false; c.paid = ""; c.tendered = ""; if (c.split && c.split.m2 === c.method) c.split.m2 = METHODS.find(m => m !== c.method); saveCart(); draw(); });
+      $("[data-split]", co).onclick = () => { c.credit = false; c.paid = ""; c.tendered = ""; c.split = c.split ? null : {m2: METHODS.find(m => m !== c.method), a2: ""}; saveCart(); draw(); const f = $("#co-sp2", co); if (f) f.focus(); };
+      $$("[data-sp2]", co).forEach(x => x.onclick = () => { c.split.m2 = x.dataset.sp2; saveCart(); draw(); });
+      const sp = $("#co-sp2", co); if (sp) sp.oninput = e => { c.split.a2 = e.target.value; saveCart(); upd(); };
+      $("[data-credit]", co).onclick = () => { c.credit = true; c.split = null; c.paid = ""; c.tendered = ""; c.open = {...(c.open || {}), cust: true}; saveCart(); draw(); const f = $("#co-cust", co); if (f && !f.value) f.focus(); };
       $$("[data-dpm]", co).forEach(x => x.onclick = () => { set("method", x.dataset.dpm); draw(); });
       $$("[data-tend]", co).forEach(x => x.onclick = () => { set("tendered", x.dataset.tend); draw(); });
       const tf = $("#co-tend", co); if (tf) tf.oninput = e => { set("tendered", e.target.value); upd(); };
@@ -657,6 +668,7 @@ function checkoutSheet() {
       $("#co-total", co).textContent = peso(due); $("#co-done", co).textContent = doneLabel(t);
       const ch = $("#co-change", co); if (ch) { const change = r2(num(c.tendered) - due); ch.className = "change " + (c.tendered === "" ? "" : change < 0 ? "bad" : "good");
         ch.innerHTML = c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`; }
+      const sn = $("#co-spn", co); if (sn && c.split) { const a2 = Math.min(r2(num(c.split.a2)), due); const L = m => m === "Bank transfer" ? "Bank" : m; sn.innerHTML = `${esc(L(c.method))} pays <b class="num">${peso(r2(due - a2))}</b> · ${esc(L(c.split.m2))} pays <b class="num">${peso(a2)}</b>`; }
       const ow = $("#co-owe", co); if (ow) ow.innerHTML = t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${isOwner() ? "" : " — sent to the owner for approval"}.` : "";
     };
     draw();
@@ -697,6 +709,8 @@ async function completeSale() {
   if (t.owe > 0 && !c.customer.trim()) { err.textContent = "Add the customer's name so we know who owes the balance."; const f = $("#co-cust"); if (f) f.focus(); return; }
   if (!c.credit && c.method === "Cash" && c.tendered !== "" && num(c.tendered) < r2(t.total - t.dep)) { err.textContent = "The cash received is less than the total."; return; }
   if (c.items.some(i => num(i.price) <= 0)) { err.textContent = "Every item needs a price."; return; }
+  const due0 = r2(t.total - t.dep), a2 = !c.credit && c.split ? r2(num(c.split.a2)) : 0;
+  if (!c.credit && c.split && (a2 <= 0 || a2 >= due0)) { err.textContent = `Type how much is paid by ${c.split.m2 === "Bank transfer" ? "Bank" : c.split.m2} (less than ${peso(due0)}), or tap Split again to turn it off.`; const f = $("#co-sp2"); if (f) f.focus(); return; }
   // stock check: how many of each product/variant this sale takes vs what's on hand
   const need = new Map(); const want = (pid, v, q) => { const p = D.P.get(pid); const k = pid + "|" + ((p?.variants || []).length ? v || "" : "*"); need.set(k, (need.get(k) || 0) + q); };
   for (const i of [...c.items, ...c.freebies]) { const p = D.P.get(i.pid); if (D.isKit(p)) for (const x of p.bundle) want(x.pid, x.v, i.qty * x.qty); else want(i.pid, i.v, i.qty); }
@@ -716,7 +730,8 @@ async function completeSale() {
       disc: t.disc, total: t.total, cogs: t.cogs, freebieCost: t.fc, method: t.paid - t.dep > 0 ? c.method : "", paid: t.paid, notes: c.notes.trim(),
       ...(t.dep ? {deposit: t.dep, depMethod: c.depMethod || "Cash"} : {}), ...(c.preorder ? {preorder: c.preorder} : {}),
       ...(c.depMethod === PJ.EXCHANGE && +c.deposit > t.total ? {changeBack: r2(+c.deposit - t.total)} : {}),
-      ...(!c.credit && c.method === "Cash" && c.tendered !== "" ? {tendered: r2(num(c.tendered)), change: r2(num(c.tendered) - (t.total - t.dep))} : {}),
+      ...(a2 > 0 ? {split: [{method: c.method, amount: r2(due0 - a2)}, {method: c.split.m2, amount: a2}]} : {}),
+      ...(!c.credit && !a2 && c.method === "Cash" && c.tendered !== "" ? {tendered: r2(num(c.tendered)), change: r2(num(c.tendered) - (t.total - t.dep))} : {}),
       ...(t.owe > 0 && !isOwner() ? {utangApproval: "pending"} : {}),
       ...(() => { if (isOwner()) return {}; const ch = c.items.map(i => { const p = D.P.get(i.pid); return p && !c.preorder && r2(num(i.price)) !== r2(+p.price || 0) ? {name: pname(p, i.v), from: r2(+p.price || 0), to: r2(num(i.price))} : null; }).filter(Boolean);
         return ch.length ? {priceChanged: ch} : {}; })(),
@@ -742,7 +757,8 @@ function receiptText(s) {
   if (s.disc) L.push(`Discount: −${peso(s.disc)}`);
   L.push(`TOTAL: ${peso(s.total)}`);
   if (s.deposit) L.push(`${s.depMethod === PJ.EXCHANGE ? "Exchange credit" : "Deposit (pre-order)"}: ${peso(s.deposit)}`);
-  if (s.paid - (s.deposit || 0) > 0) L.push(`Paid${s.method ? " (" + s.method + ")" : ""}: ${peso(s.paid - (s.deposit || 0))}`);
+  if ((s.split || []).length) for (const x of s.split) L.push(`Paid (${x.method}): ${peso(x.amount)}`);
+  else if (s.paid - (s.deposit || 0) > 0) L.push(`Paid${s.method ? " (" + s.method + ")" : ""}: ${peso(s.paid - (s.deposit || 0))}`);
   if (s.tendered) L.push(`Cash received: ${peso(s.tendered)}`, `Change: ${peso(s.change || 0)}`);
   for (const rt of D.retBySale.get(s.id) || []) { L.push("------------------------------", `RETURNED ${fdate(rt.date)}:`); for (const i of rt.items) L.push(`  ${i.qty} × ${i.name}${i.v ? " (" + i.v + ")" : ""}`);
     if (rt.toUtang) L.push(`  Off balance: ${peso(rt.toUtang)}`); if (rt.refund) L.push(`  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}: ${peso(rt.refund)}`); }
@@ -764,7 +780,8 @@ function receiptSheet(s, fresh) {
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn${fresh ? " primary" : ""}" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
+    ${fresh ? `<button class="btn primary block" data-x style="margin-top:14px;min-height:56px;font-size:17px">${ic("cart")} New sale</button>` : ""}
+    <div class="btns" style="margin-top:${fresh ? 10 : 14}px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${!fresh && left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? (own || s.date >= today(new Date(Date.now() - 6 * 864e5)) ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : `<p class="note" style="text-align:center;margin-top:10px">Returns after 7 days need the owner.</p>`) : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
@@ -1052,7 +1069,7 @@ function customerSheet(key) {
     ${isOwner() ? `<button class="link" id="cs-ren" style="margin-top:6px">${ic("edit")} Rename or merge customer</button>` : ""}
     ${c.open.length ? `<div class="section-h" style="margin-top:16px"><h2 style="font-size:15px">Unpaid sales</h2></div><div class="list">${c.open.map(o => `<button class="li" data-sale="${o.sale.id}"><span class="grow"><span class="t" style="font-size:14px">#${esc(o.sale.no)}</span><span class="s" style="display:block">${fdate(o.sale.date)} · ${esc(o.sale.items.map(i => i.name).join(", "))}</span></span><span class="right"><span class="amt warn" style="display:block">${peso(o.left)}</span><span class="s">of ${peso(o.due)}</span></span></button>`).join("")}</div>` : ""}
     <div class="section-h" style="margin-top:16px"><h2 style="font-size:15px">History</h2></div>
-    <div class="list">${hist.map(h => h.t === "sale" ? `<button class="li" data-sale="${h.s.id}"><span class="grow"><span class="t" style="font-size:14px">Bought · #${esc(h.s.no)}</span><span class="s" style="display:block">${fdate(h.date)} · paid ${peso(h.s.paid)}${h.s.method ? " " + esc(h.s.method) : ""}</span></span><span class="amt">${peso(h.s.total)}</span></button>`
+    <div class="list">${hist.map(h => h.t === "sale" ? `<button class="li" data-sale="${h.s.id}"><span class="grow"><span class="t" style="font-size:14px">Bought · #${esc(h.s.no)}</span><span class="s" style="display:block">${fdate(h.date)} · paid ${peso(h.s.paid)}${(h.s.split || []).length ? " split" : h.s.method ? " " + esc(h.s.method) : ""}</span></span><span class="amt">${peso(h.s.total)}</span></button>`
       : `<button class="li" data-pay="${h.p.id}"><span class="grow"><span class="t good" style="font-size:14px">Paid ${esc(h.p.method || "")}</span><span class="s" style="display:block">${fdate(h.date)}${h.p.notes ? " · " + esc(h.p.notes) : ""}${h.p.by ? " · by " + esc(h.p.by) : ""}</span></span><span class="amt good">−${peso(h.p.amount)}</span></button>`).join("")}</div>`, b => {
     if ($("#cs-pay", b)) $("#cs-pay", b).onclick = () => paymentSheet(c);
     if ($("#cs-ren", b)) $("#cs-ren", b).onclick = () => openSheet("Rename customer", `<p class="note" style="margin-top:-6px">Changes the name on all ${c.sales.length + c.payments.length} of their sales and payments. Use an existing name to merge two customers.</p>
@@ -1787,7 +1804,8 @@ function receiptLines(s) {
   if (s.disc) { L.push({k: "lr", l: "Subtotal", r: peso(s.items.reduce((t, i) => t + i.qty * i.price, 0))}, {k: "lr", l: "Discount", r: "−" + peso(s.disc)}); }
   L.push({k: "total", l: "TOTAL", r: peso(s.total)});
   if (s.deposit) L.push({k: "lr", l: s.depMethod === PJ.EXCHANGE ? "Exchange credit" : "Deposit (pre-order)", r: peso(s.deposit)});
-  if (s.paid - (s.deposit || 0) > 0) L.push({k: "lr", l: `Paid${s.method ? " (" + s.method + ")" : ""}`, r: peso(s.paid - (s.deposit || 0))});
+  if ((s.split || []).length) for (const x of s.split) L.push({k: "lr", l: `Paid (${x.method})`, r: peso(x.amount)});
+  else if (s.paid - (s.deposit || 0) > 0) L.push({k: "lr", l: `Paid${s.method ? " (" + s.method + ")" : ""}`, r: peso(s.paid - (s.deposit || 0))});
   if (s.tendered) L.push({k: "lr", l: "Cash received", r: peso(s.tendered)}, {k: "lr", l: "Change", r: peso(s.change || 0)});
   for (const rt of D.retBySale.get(s.id) || []) { L.push({k: "rule"}, {k: "text", text: `RETURNED ${fdate(rt.date)}`, b: true}); for (const i of rt.items) L.push({k: "text", text: `  ${i.qty} × ${nm(i)}`});
     if (rt.toUtang) L.push({k: "lr", l: "  Off balance", r: peso(rt.toUtang)}); if (rt.refund) L.push({k: "lr", l: `  ${rt.method === PJ.EXCHANGE ? "Exchange credit" : "Refunded (" + rt.method + ")"}`, r: peso(rt.refund)}); }
@@ -2058,8 +2076,12 @@ function bindLists() {
     b.onpointerdown = () => { held = false; timer = setTimeout(() => { held = true; buzz(25); productSheet(b.dataset.add); }, 520); };
     b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(timer);
     b.oncontextmenu = e => e.preventDefault();
-    b.onclick = () => { if (held) { held = false; return; } const p = D.P.get(b.dataset.add);
-      const go = v => { addToCart(p.id, v); buzz(); render(); const nb = $(`[data-add="${p.id}"]`); if (nb) { nb.classList.add("bump"); } };
+    b.onclick = e => { if (held) { held = false; return; } const p = D.P.get(b.dataset.add);
+      const inCart = (v, all) => U.cart.items.filter(i => i.pid === p.id && (all || (i.v || "") === (v || ""))).reduce((t, i) => t + i.qty, 0);
+      const go = v => { const has = (p.variants || []).length ? D.stockOf(p.id, v) : D.stockOf(p.id);
+        if (!isOwner() && !D.isKit(p) && inCart(v, !(p.variants || []).length) >= has) { buzz(30); return toast(has <= 0 ? `${pname(p, v)} is out of stock — use Add stock if it just came in` : `Only ${has} of ${pname(p, v)} in stock`, true); }
+        addToCart(p.id, v); buzz(); render(); const nb = $(`[data-add="${p.id}"]`); if (nb) { nb.classList.add("bump"); } };
+      const vb = e.target.closest("[data-addv]"); if (vb) return go(vb.dataset.addv);
       if ((p.variants || []).length) pickVariant(p, go); else go(""); };
   });
   $$("#main [data-product]").forEach(b => b.onclick = () => productSheet(b.dataset.product));

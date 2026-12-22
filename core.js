@@ -313,7 +313,9 @@ function derive() {
   const ledger = [];
   const acct = m => ACCTS.includes(m) ? m : "Cash";
   const L = (x, a, amt, what, sub, kind, ref, group) => { amt = r2(amt); if (amt) ledger.push({date: x.date || "", t: tOf(x), acct: acct(a), amt, what, sub: sub || "", kind, ref, group: group || kind}); };
-  for (const s of sales) { const dep = Math.min(+s.deposit || 0, +s.paid || 0); L(s, s.method, (+s.paid || 0) - dep, "Sale #" + s.no, s.customer, "sale", s.id, "sales"); }
+  for (const s of sales) { const dep = Math.min(+s.deposit || 0, +s.paid || 0);
+    if ((s.split || []).length) for (const x of s.split) L(s, x.method, +x.amount || 0, "Sale #" + s.no + " (split)", s.customer, "sale", s.id, "sales");
+    else L(s, s.method, (+s.paid || 0) - dep, "Sale #" + s.no, s.customer, "sale", s.id, "sales"); }
   for (const s of sales) if (+s.changeBack > 0) L(s, "Cash", -s.changeBack, "Exchange change given back", "#" + s.no, "sale", s.id, "sales");
   for (const rt of returns) if (ACCTS.includes(rt.method) && +rt.refund > 0) L(rt, rt.method, -rt.refund, "Refund #" + (SALE.get(rt.saleId)?.no || ""), SALE.get(rt.saleId)?.customer, "return", rt.id, "sales");
   for (const p of preorders) if (+p.deposit > 0 && p.status !== "cancelled") L(p, p.depMethod, +p.deposit, "Pre-order deposit", p.customer + " · " + p.item, "preorder", p.id, "sales");
@@ -445,7 +447,8 @@ function report(from, to) {
     r.count++; r.sales += +s.total || 0; r.cogs += +s.cogs || 0; r.freebies += +s.freebieCost || 0; r.discounts += +s.disc || 0;
     r.credit += Math.max(0, (s.total || 0) - (s.paid || 0));
     const dep = Math.min(+s.deposit || 0, +s.paid || 0), now = (+s.paid || 0) - dep;
-    if (now > 0) { const m = s.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + now; }
+    if ((s.split || []).length) for (const x of s.split) r.byMethod[x.method] = (r.byMethod[x.method] || 0) + (+x.amount || 0);
+    else if (now > 0) { const m = s.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + now; }
     if (+s.changeBack > 0) r.byMethod.Cash = (r.byMethod.Cash || 0) - s.changeBack;
     if (dep > 0 && s.depMethod !== EXCHANGE) { const m = s.depMethod || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + dep; }
     for (const it of s.items || []) {

@@ -120,6 +120,10 @@ main.stack{padding-top:12px}
 .pcard .pbot{margin-top:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 4px}
 .pcard .pbot .badge{font-size:10px;padding:1px 6px}
 .pcard .vchip{font-size:10.5px;margin-right:5px}
+.pcard .vrow{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 4px}
+.pcard .vbtn{display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);font-size:11.5px;font-weight:700;color:var(--ink)}
+.pcard .vbtn i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.pcard .vbtn.out{opacity:.45;text-decoration:line-through}
 .pcard .pr{font-family:var(--f-num);font-weight:600;font-size:13px}
 .pcard[disabled]{opacity:.45}
 .pcard .incart{position:absolute;top:6px;right:6px;z-index:1;box-shadow:var(--glow);background:var(--accent);color:var(--accent-ink);font-family:var(--f-num);font-weight:700;font-size:12px;border-radius:999px;min-width:24px;height:24px;display:grid;place-items:center;padding:0 6px}
@@ -151,7 +155,7 @@ main.stack{padding-top:12px}
 .co-price{min-height:36px!important;padding:6px 10px!important;width:104px}
 .co-extras{margin:4px 0 2px}
 .co-foot{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom,0px));margin:14px -16px calc(-18px - env(safe-area-inset-bottom,0px));padding:12px 16px calc(16px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -12px 28px rgba(0,0,0,.18)}
-.paygrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:10px 0 8px}
+.paygrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0 8px}
 .pay{min-height:50px;border-radius:13px;border:1px solid var(--line);background:var(--surface-2);font-weight:800;font-size:14px;padding:0 2px}
 .pay[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);box-shadow:var(--glow)}
 .pay.utang[aria-pressed="true"]{background:var(--warn);color:#1d1400;border-color:var(--warn)}
