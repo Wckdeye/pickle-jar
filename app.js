@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.7.0";
+const VERSION = "3.8.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -986,13 +986,14 @@ function productForm(p) {
     <div class="two"><div class="field"><label for="pf-brand">Brand</label><input class="in-text" id="pf-brand" value="${esc(p.brand)}"></div>
       <div class="field"><label for="pf-model">Model / edition</label><input class="in-text" id="pf-model" value="${esc(p.model)}" placeholder="optional"></div></div>
     ${catField("pf-cat", cats, p.category)}
-    <div class="field"><label for="pf-sku">SKU / code</label><input class="in-text" id="pf-sku" value="${esc(p.sku)}" placeholder="optional"></div>
     <div class="two"><div class="field" id="pf-cf"><label for="pf-cost">Cost (landed)</label><input class="in-text num" id="pf-cost" inputmode="decimal" value="${esc(p.cost)}"></div>
       <div class="field"><label for="pf-price">Selling price</label><input class="in-text num" id="pf-price" inputmode="decimal" value="${esc(p.price)}"></div></div>
     <div class="row" style="margin:-4px 0 12px;gap:8px"><span class="note grow" id="pf-m"></span><span class="note">Price for</span><input class="in-text num" id="pf-mg" inputmode="decimal" style="width:64px;min-height:36px;padding:6px 8px" placeholder="${D.settings.minMargin}"><span class="note">% margin</span><button class="btn" id="pf-mgo" style="min-height:36px;padding:6px 10px">Set</button></div>
     ${isNew ? `<div class="two" id="pf-qw"><div class="field"><label for="pf-qty">How many on hand now</label><input class="in-text num" id="pf-qty" inputmode="numeric" placeholder="0"></div>
       <div class="field"><label for="pf-sup">Supplier</label><input class="in-text" id="pf-sup" list="pf-sups" placeholder="optional"><datalist id="pf-sups">${[...new Set(D.purchases.map(x => x.supplier).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join("")}</datalist></div></div>
       <p class="note" id="pf-qn" style="margin:-6px 0 12px" hidden>Has colours: after saving, use Stock in to add how many of each colour.</p>` : ""}
+    <details class="more" id="pf-more" ${!isNew && (p.sku || p.notes || ptype !== "own" || (p.variants || []).length) ? "open" : ""}><summary><span style="white-space:nowrap">More details</span> <span class="note ell">colours, type, SKU, alerts</span></summary>
+    <div class="field"><label for="pf-sku">SKU / code</label><input class="in-text" id="pf-sku" value="${esc(p.sku)}" placeholder="optional"></div>
     <div class="field"><label for="pf-low">Warn me when stock is at or below</label><input class="in-text num" id="pf-low" inputmode="numeric" value="${esc(p.low)}"></div>
     <div class="lbl" style="margin-bottom:6px">Type</div>
     <div class="seg" style="margin-bottom:8px">${[["own", "Shop stock"], ["freebie", "Freebie item"], ["consign", "Consignment"], ["kit", "Starter kit"]].map(([k, l]) => `<button class="chip" data-pt="${k}" aria-pressed="${ptype === k}">${l}</button>`).join("")}</div>
@@ -1002,7 +1003,7 @@ function productForm(p) {
     <div id="pf-vw" ${ptype === "kit" ? "hidden" : ""}><div class="lbl" style="margin-bottom:6px">Variants (colors / designs)</div>
     <div class="seg" id="pf-vs" style="margin-bottom:8px"></div>
     <div class="row" style="margin-bottom:12px"><input class="in-text grow" id="pf-vn" placeholder="e.g. Cherry Blossom"><button class="btn" id="pf-va">Add</button></div></div>
-    <div class="field"><label for="pf-notes">Notes</label><input class="in-text" id="pf-notes" value="${esc(p.notes)}"></div>
+    <div class="field"><label for="pf-notes">Notes</label><input class="in-text" id="pf-notes" value="${esc(p.notes)}"></div></details>
     <div class="err" id="pf-err"></div>
     <button class="btn primary block" id="pf-save">${isNew ? "Add product" : "Save changes"}</button>
     ${!isNew ? `<button class="btn danger block" id="pf-del" style="margin-top:10px">Delete product</button>` : ""}`, b => {
@@ -1159,7 +1160,7 @@ function moreScreen(D) {
     ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — counts right away"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Stock in history", `${D.purchases.filter(p => p.status === "received").length} deliveries · cost per batch (FIFO)`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
-    ${own ? group("Money", [item("cash", "wallet", "Cash & money", `${peso(D.cashTotal)} on hand`), item("expenses", "receipt", "Expenses", `${peso(mExp)} this month`)]) : ""}
+    ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`)]) : ""}
     ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
@@ -1193,7 +1194,7 @@ function expensesScreen(D) {
   const tot = rows.reduce((t, e) => t + +e.amount, 0);
   const by = {}; for (const e of rows) by[e.category || "Other"] = (by[e.category || "Other"] || 0) + +e.amount;
   const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
-  return `${subHead("Expenses", `<button class="btn primary" data-act="new-exp">${ic("plus")} Add</button>`)}
+  return `${subHead("Money", `<button class="btn primary" data-act="new-exp">${ic("plus")} Expense</button>`)}${moneyTabs("expenses")}
     <div class="row"><button class="x" data-em="-1" aria-label="Previous month">${ic("back")}</button><div class="grow" style="text-align:center"><b>${monthLabel(ym)}</b><div class="num" style="font-size:22px;font-weight:600">${peso(tot)}</div></div><button class="x" data-em="1" aria-label="Next month" ${ym >= today().slice(0, 7) ? "disabled" : ""}>${ic("chev")}</button></div>
     ${cats.length ? `<div class="card">${cats.map(([c, a]) => `<div style="margin-bottom:10px"><div class="row" style="font-size:13.5px"><span class="grow">${esc(c)}</span><span class="amt">${peso(a)}</span></div><div class="bar" style="margin-top:4px"><i style="width:${(a / tot * 100).toFixed(1)}%"></i></div></div>`).join("")}</div>` : ""}
     ${rows.length ? `<div class="card" style="padding:2px 12px"><div class="list">${rows.map(e => `<button class="li" data-exp="${e.id}"><span class="grow"><span class="t" style="display:block">${esc(e.notes || e.category)}</span><span class="s">${fdate(e.date)} · ${esc(e.category)} · ${esc(e.method || "")}</span></span><span class="amt">${peso(e.amount)}</span></button>`).join("")}</div></div>`
@@ -1649,12 +1650,14 @@ async function saveCounts() {
 
 /* ---- cash & money ---- */
 const ACCT_SHORT = a => a === "Bank transfer" ? "Bank" : a;
+// cash and expenses are one Money screen with two tabs
+const moneyTabs = on => `<div class="seg" role="tablist" style="margin:0 0 12px">${[["cash", "Cash & balances"], ["expenses", "Expenses"]].map(([k, l]) => `<button class="chip" role="tab" data-money="${k}" aria-selected="${on === k}" aria-pressed="${on === k}">${l}</button>`).join("")}</div>`;
 function cashScreen(D) {
   const ym = U.cashMonth; const rows = D.ledger.filter(m => (m.date || "").startsWith(ym));
   const inn = rows.filter(m => m.amt > 0 && m.group !== "transfer").reduce((t, m) => t + m.amt, 0), out = rows.filter(m => m.amt < 0 && m.group !== "transfer").reduce((t, m) => t + m.amt, 0);
   const days = new Map(); for (const m of rows) { if (!days.has(m.date)) days.set(m.date, []); days.get(m.date).push(m); }
   const k = D.capital; const lastClose = D.closings[0];
-  return `${subHead("Cash & money", `<button class="btn primary" data-act="new-cash">${ic("plus")} Add</button>`)}
+  return `${subHead("Money", `<button class="btn primary" data-act="new-cash">${ic("plus")} Add</button>`)}${moneyTabs("cash")}
     ${!k.hasOpening ? `<div class="card" style="border:1.5px solid var(--warn)"><b>Set your starting balances first</b><p class="note" style="margin:6px 0 10px">Enter what's in the drawer, GCash, Maya and bank right now (the drawer float too). Without this, the end-of-day count will show the float as "over".</p><button class="btn primary block" data-act="opening">Set starting balances</button></div>` : ""}
     <section class="hero"><div class="eyebrow">Cash on hand · all accounts</div><div class="big ${D.cashTotal < 0 ? "bad" : ""}">${peso(D.cashTotal)}</div>
       <div class="kpis">${PJ.ACCTS.map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v ${D.balances[a] < 0 ? "bad" : ""}">${peso(D.balances[a])}</div></div>`).join("")}</div></section>
@@ -2016,6 +2019,7 @@ function printerSheet(warn) {
 /* ================= events ================= */
 function bind(D) {
   $$("[data-tab]").forEach(b => b.onclick = () => { U.tab = b.dataset.tab; U.sub = null; pref.set("tab", U.tab); if (U.tab === "stock") U.stockF = U.stockF || "all"; render(); });
+  $$("[data-money]").forEach(b => b.onclick = () => { U.sub = b.dataset.money; history.replaceState({sub: 1}, ""); render(); });
   $$("[data-go]").forEach(b => b.onclick = () => { U.sub = b.dataset.go; if (U.sub === "team") team = null; history.pushState({sub: 1}, ""); render(); });
   $$("[data-back]").forEach(b => b.onclick = () => history.back());
   if ($("#m-printers")) $("#m-printers").onclick = () => printerSheet();
