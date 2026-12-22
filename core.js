@@ -5,6 +5,14 @@
 /* ---------- small helpers ---------- */
 const pad = n => String(n).padStart(2, "0");
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// changes the server would not take (not allowed for this account) — kept on this phone so the person can see what didn't save
+const REFUSED_KEY = "pj:refused";
+const refusedList = () => { try { return JSON.parse(localStorage.getItem(REFUSED_KEY) || "[]"); } catch { return []; } };
+function noteRefused(r) {
+  const d = r.data || {}; const what = d.name || (d.no ? "Sale #" + d.no : "") || d.customer || d.item || "";
+  const list = [{id: r.id, kind: r.kind, what, deleted: !!r.deleted, at: new Date().toISOString()}, ...refusedList().filter(x => x.id !== r.id)].slice(0, 30);
+  try { localStorage.setItem(REFUSED_KEY, JSON.stringify(list)); } catch {}
+}
 const r2 = n => Math.round((+n || 0) * 100) / 100;
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() :
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)));
@@ -131,7 +139,7 @@ async function syncNow() {
           res = [];
           for (const r of chunk) {
             try { res.push(...await S.api.push([{id: r.id, kind: r.kind, data: r.data, deleted: r.deleted}])); }
-            catch (e2) { if (!isPermission(e2)) throw e2; const cur = S.recs.get(r.id); if (cur) { cur._dirty = false; cur._refused = true; } await idb.set("cursor", null); }
+            catch (e2) { if (!isPermission(e2)) throw e2; const cur = S.recs.get(r.id); if (cur) { cur._dirty = false; cur._refused = true; } noteRefused(r); await idb.set("cursor", null); }
           }
         }
         const changed = [];
@@ -542,5 +550,5 @@ function backup() {
 }
 
 window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, kick, pendingCount, onChange, derive, report, landed,
-  importOld, backup, uuid, uuidFrom, today, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, CASH_TYPES, EXCHANGE};
+  importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, CASH_TYPES, EXCHANGE};
 })();

@@ -317,7 +317,7 @@ function needsYou(D) {
   if (added.length) A.push({n: added.length, cls: "ok", t: `Stock added by staff — check it`, s: `${[...new Set(added.map(c => c.by))].join(", ")} · already in stock` + (addN ? ` · ${addN} new item${addN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
   const pendCounts = pendAll.filter(c => !c.live); const newN = pendCounts.reduce((t, c) => t + (c.newItems || []).length, 0);
   if (pendCounts.length) A.push({n: pendCounts.length, t: `Staff stock update${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", ") + (newN ? ` · ${newN} new item${newN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
-  const pc = priceChanges(D); if (pc.length) A.push({n: pc.length, t: `Price${pc.length > 1 ? "s" : ""} changed by staff`, s: pc.map(s => s.priceChanged.map(x => `${x.name} ${peso(x.from)} → ${peso(x.to)}`).join(", ")).join(" · "), act: "review-prices"});
+  const sc = staffChecks(D); if (sc.length) A.push({n: sc.length, cls: sc.some(x => x.cls === "bad") ? "bad" : "", t: `Refunds, voids or discounts by staff`, s: sc.slice(0, 3).map(x => x.t).join(" · "), act: "review-prices"});
   const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
   const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
   if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Short at closing this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
@@ -330,7 +330,7 @@ function needsYou(D) {
 function ownerHome(D) {
   const [f, t] = periodRange(U.period); const r = PJ.report(f, t); const A = needsYou(D);
   const closedToday = D.closings.find(c => c.date === today());
-  return `
+  return `${refusedAlert()}
   <section class="hero">
     <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="row" style="align-items:flex-start"><div class="grow"><div class="big">${peso(r.sales)}</div>
@@ -362,7 +362,7 @@ function staffHome(D) {
   const arrived = D.preorders.filter(p => p.status === "arrived");
   const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
   const pendCount = D.counts.find(c => c.status === "pending" && !c.live && c.byId === S.user.id);
-  return `
+  return `${refusedAlert()}
   <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
   <button class="quick" data-act="add-stock"><span><b>${ic("plus")} Add stock</b><span class="note" style="display:block">A delivery came in, or a new item for the shelf</span></span>${ic("chev")}</button>
   <section class="hero"><div class="row" style="align-items:flex-start"><div class="grow"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
@@ -375,17 +375,46 @@ function staffHome(D) {
   <section class="card"><div class="section-h"><h2>Today's sales</h2><button class="link" data-go="sales">All</button></div>
     ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section>`;
 }
-const priceChanges = D => D.sales.filter(s => !s.voided && (s.priceChanged || []).length && !s.priceSeen);
-function priceChangeSheet() {
-  const list = priceChanges(PJ.derive());
+// what staff did with money that the owner should see: price changes, discounts, voids, refunds
+const byOther = r => r.byId && r.byId !== S.user?.id;
+function staffChecks(D) {
+  const out = [];
+  for (const s of D.allSales) { if (!byOther(s) || s.ownerOk) continue;
+    if (s.voided) { out.push({id: s.id, kind: "sale", t: `Voided sale #${s.no} · ${peso(s.total)}`, s: `${s.voidReason ? "“" + s.voidReason + "” · " : "No reason given · "}by ${s.voidedBy || s.by}`, at: s.voidedAt || s.at, cls: "bad"}); continue; }
+    const pc = !s.priceSeen ? s.priceChanged || [] : []; const bits = [];
+    if (pc.length) bits.push(pc.map(x => `${x.name} ${peso(x.from)} → ${peso(x.to)}`).join(", "));
+    if (+s.disc > 0) bits.push(`${peso(s.disc)} discount`);
+    if (bits.length) out.push({id: s.id, kind: "sale", t: `Sale #${s.no} · ${bits.join(" · ")}`, s: `${fdate(s.date)} · by ${s.by}${s.customer ? " · " + s.customer : ""}`, at: s.at, cls: "low"}); }
+  for (const rt of D.returns) { if (!byOther(rt) || rt.ownerOk) continue;
+    out.push({id: rt.id, kind: "return", t: `${rt.method === PJ.EXCHANGE ? "Exchange" : "Refund"} ${peso(rt.refund)} on #${rt.saleNo}`, s: `${(rt.items || []).map(i => i.qty + "× " + i.name).join(", ")}${rt.reason ? " · “" + rt.reason + "”" : ""} · by ${rt.by}`, at: rt.at, cls: "bad"}); }
+  return out.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+}
+function staffCheckSheet() {
+  const list = staffChecks(PJ.derive());
   if (!list.length) return closeSheet(true);
-  openSheet("Prices changed by staff", `<p class="note" style="margin-top:-6px">Staff sold these at a different price from the one in the app.</p>
-    <div class="list">${list.map(s => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="t" style="display:block">${s.priceChanged.map(x => `${esc(x.name)}: <span class="muted num">${peso(x.from)}</span> → <b class="${x.to < x.from ? "warn" : "good"} num">${peso(x.to)}</b>`).join("<br>")}</span>
-      <span class="s" style="display:block">#${esc(s.no)} · ${fdate(s.date)} ${s.at ? ftime(s.at) : ""} · by ${esc(s.by)}${s.customer ? " · " + esc(s.customer) : ""}</span></span>
-      <button class="btn" data-pseen="${s.id}" style="min-height:38px;padding:6px 12px">OK</button></div>`).join("")}</div>`, b => {
-    $$("[data-pseen]", b).forEach(x => x.onclick = async () => { const rec = PJ.get(x.dataset.pseen); await PJ.put("sale", {...rec.data, priceSeen: true, priceSeenBy: S.member.name || S.member.email}, rec.id); priceChangeSheet(); });
+  openSheet("Money moves by staff", `<p class="note" style="margin-top:-6px">Refunds, voids, discounts and price changes staff made. Tap OK once you've checked each one against the cash.</p>
+    <div class="list">${list.map(x => `<div class="li" style="align-items:flex-start"><span class="dotn ${x.cls}" style="margin-top:2px">${x.kind === "return" ? "↩" : "₱"}</span><span class="grow"><span class="t" style="display:block">${esc(x.t)}</span>
+      <span class="s" style="display:block">${esc(x.s)}</span></span>
+      <span style="display:flex;flex-direction:column;gap:6px">${x.kind === "sale" ? `<button class="btn" data-cview="${x.id}" style="min-height:44px;padding:6px 12px">View</button>` : ""}<button class="btn" data-cok="${x.id}" style="min-height:44px;padding:6px 12px">OK</button></span></div>`).join("")}</div>
+    ${list.length > 1 ? `<button class="btn block" id="cok-all" style="margin-top:12px">All checked</button>` : ""}`, b => {
+    const ok = async ids => { const who = S.member.name || S.member.email, at = new Date().toISOString();
+      await PJ.putMany(ids.map(id => { const rec = PJ.get(id); const data = {...rec.data, ownerOk: true, ownerOkBy: who, ownerOkAt: at}; if (rec.kind === "sale") data.priceSeen = true; return {kind: rec.kind, id, data}; })); staffCheckSheet(); };
+    $$("[data-cok]", b).forEach(x => x.onclick = () => ok([x.dataset.cok]));
+    $$("[data-cview]", b).forEach(x => x.onclick = () => { const s = PJ.derive().allSales.find(y => y.id === x.dataset.cview); if (s) receiptSheet(s); });
+    if ($("#cok-all", b)) $("#cok-all", b).onclick = () => ok(list.map(x => x.id));
   });
 }
+// changes this phone tried to save that the server refused (not allowed for this account)
+function refusedSheet() {
+  const list = PJ.refusedList();
+  const KIND = {sale: "Sale", product: "Item", preorder: "Pre-order", return: "Return", payment: "Payment", count: "Count", adjust: "Stock change", customer: "Customer", closing: "Closing", expense: "Expense", setting: "Setting"};
+  openSheet("Changes that didn't save", `<p class="note" style="margin-top:-6px">Your account isn't allowed to make these changes, so they were put back the way they were. Ask the owner if one of them is needed.</p>
+    <div class="list">${list.map(x => `<div class="li"><span class="grow"><span class="t" style="display:block">${esc(KIND[x.kind] || x.kind)}${x.what ? " · " + esc(x.what) : ""}${x.deleted ? " (delete)" : ""}</span><span class="s">${fdate(x.at.slice(0, 10))} ${ftime(x.at)}</span></span></div>`).join("")}</div>
+    <button class="btn primary block" id="rf-ok" style="margin-top:12px">OK, clear this list</button>`, b => {
+    $("#rf-ok", b).onclick = () => { localStorage.removeItem(PJ.REFUSED_KEY); closeSheet(true); render(); };
+  });
+}
+const refusedAlert = () => { const n = PJ.refusedList().length; return n ? `<button class="alert card" data-act="refused" style="margin-bottom:12px"><span class="dotn bad">${n}</span><span class="grow"><span class="t" style="display:block;font-weight:700">${n} change${n > 1 ? "s" : ""} didn't save</span><span class="s" style="display:block">Not allowed for this account — tap to see</span></span>${ic("chev")}</button>` : ""; };
 function utangApprovalSheet() {
   const D = PJ.derive(); const list = D.sales.filter(s => s.utangApproval === "pending");
   if (!list.length) return toast("Nothing waiting");
@@ -482,7 +511,7 @@ function thumb(p) {
 function categories(D) { const s = new Set(D.products.filter(p => !p.freebie).map(p => p.category).filter(Boolean)); return [...s].sort(); }
 function sellScreen(D) {
   const cats = categories(D);
-  return `<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
+  return `${refusedAlert()}<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
     ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${cic(c)}${esc(c)}</button>`).join("")}</div>` : ""}</div>
     <div id="sell-res">${sellResults(D)}</div>
     <p class="note" style="text-align:center;margin:0">Tap to add · hold for details</p>`;
@@ -736,7 +765,7 @@ function receiptSheet(s, fresh) {
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
     <p class="note" style="margin:8px 0 0">Rung up by ${esc(s.by || "—")}${PJ.S.recs.get(s.id)?._dirty ? " · waiting to sync" : ""}</p>
     <div class="btns" style="margin-top:14px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn${fresh ? " primary" : ""}" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${fresh ? `<button class="btn primary" data-x>New sale</button>` : left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
-    ${!s.voided && !fresh ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : ""}
+    ${!s.voided && !fresh ? (own || s.date >= today(new Date(Date.now() - 6 * 864e5)) ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : `<p class="note" style="text-align:center;margin-top:10px">Returns after 7 days need the owner.</p>`) : ""}
     ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
     ${own && !fresh ? `<button class="link" id="rc-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete this sale completely</button>` : ""}`, b => {
@@ -752,7 +781,7 @@ function receiptSheet(s, fresh) {
     if ($("#rc-void", b)) $("#rc-void", b).onclick = () => openSheet("Void sale?", `<p class="note" style="font-size:14px;color:var(--ink)">The items go back into stock and the sale stops counting in reports${left > 0 ? " and utang" : ""}. ${s.paid ? `Return the ${peso(s.paid)} the customer paid if needed.` : ""}</p>
       <div class="field"><label for="vd-r">Reason</label><input class="in-text" id="vd-r" placeholder="e.g. wrong item, customer returned"></div>
       <div class="btns"><button class="btn" data-x>Keep sale</button><button class="btn danger" id="vd-ok">Void sale</button></div>`, b2 => {
-      $("#vd-ok", b2).onclick = async () => { const rec = PJ.get(s.id); await PJ.put("sale", {...rec.data, voided: true, voidReason: $("#vd-r", b2).value.trim(), voidedBy: S.member.name || S.member.email, voidedAt: new Date().toISOString()}, s.id); closeSheet(); toast("Sale voided — stock returned"); };
+      $("#vd-ok", b2).onclick = async () => { if (!own && !$("#vd-r", b2).value.trim()) { $("#vd-r", b2).focus(); return toast("Add the reason — the owner sees it", true); } const rec = PJ.get(s.id); await PJ.put("sale", {...rec.data, voided: true, voidReason: $("#vd-r", b2).value.trim(), voidedBy: S.member.name || S.member.email, voidedAt: new Date().toISOString()}, s.id); closeSheet(); toast("Sale voided — stock returned"); };
     });
   });
 }
@@ -1295,7 +1324,7 @@ function preordersScreen(D) {
 function preorderSheet(e) {
   const D = PJ.derive(); const isNew = !e || !!e._new; if (e && e._new) e = null;
   const p = e ? {...e} : {customer: "", item: "", pid: "", v: "", details: "", qty: 1, price: "", deposit: "", depMethod: "Cash", date: today(), notes: "", status: "open"};
-  const custs = D.customers.map(x => x.name);
+  const custs = D.customers.map(x => x.name); const lockDep = !isNew && !isOwner();
   const body = () => isNew || p.status === "open" || p.status === "arrived" ? `
     <div class="field"><label for="pr-c">Customer</label><input class="in-text" id="pr-c" list="pr-cl" value="${esc(p.customer)}" autocomplete="off"><datalist id="pr-cl">${custs.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
     <div class="field"><label for="pr-i">Item</label><div class="row"><input class="in-text grow" id="pr-i" value="${esc(p.item)}" placeholder="e.g. Asics Gel-Resolution, white"><button class="btn" id="pr-pick" style="white-space:nowrap">${p.pid ? "Change" : "From stock list"}</button></div>
@@ -1303,18 +1332,18 @@ function preorderSheet(e) {
     <div class="two"><div class="field"><label for="pr-d2">Size / color / details</label><input class="in-text" id="pr-d2" value="${esc(p.details)}" placeholder="e.g. US 9"></div>
       <div class="field"><label for="pr-q">Quantity</label><input class="in-text num" id="pr-q" inputmode="numeric" value="${esc(p.qty)}"></div></div>
     <div class="two"><div class="field"><label for="pr-p">Price each</label><input class="in-text num" id="pr-p" inputmode="decimal" value="${esc(p.price)}"></div>
-      <div class="field"><label for="pr-dp">Deposit paid</label><input class="in-text num" id="pr-dp" inputmode="decimal" value="${esc(p.deposit)}" placeholder="0"></div></div>
-    <div class="lbl" style="margin-bottom:6px">Deposit paid by</div><div class="seg" style="margin-bottom:12px">${METHODS.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === p.depMethod}">${m}</button>`).join("")}</div>
+      <div class="field"><label for="pr-dp">Deposit paid</label><input class="in-text num" id="pr-dp" inputmode="decimal" value="${esc(p.deposit)}" placeholder="0"${lockDep ? " readonly" : ""}></div></div>${lockDep ? `<p class="note" style="margin-top:-6px">Only the owner can change the deposit or cancel a pre-order.</p>` : ""}
+    <div class="lbl" style="margin-bottom:6px">Deposit paid by</div><div class="seg" style="margin-bottom:12px">${METHODS.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === p.depMethod}"${lockDep ? " disabled" : ""}>${m}</button>`).join("")}</div>
     <div class="field"><label for="pr-n">Note</label><input class="in-text" id="pr-n" value="${esc(p.notes)}" placeholder="e.g. ordered from supplier Dec 9, ETA 2 weeks"></div>
     <div class="err" id="pr-err"></div>
     <button class="btn primary block" id="pr-save">${isNew ? "Save pre-order" : "Save changes"}</button>
     ${!isNew ? `<div class="btns" style="margin-top:10px">${p.status === "open" ? `<button class="btn" id="pr-arr">Mark arrived</button>` : ""}<button class="btn primary" id="pr-ring">${ic("cart")} Ring up pickup</button></div>
-      <button class="btn danger block" id="pr-can" style="margin-top:10px">Cancel pre-order</button>` : ""}${!isNew && isOwner() ? `<button class="link" id="pr-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete pre-order completely</button>` : ""}`
+      ${isOwner() ? `<button class="btn danger block" id="pr-can" style="margin-top:10px">Cancel pre-order</button>` : ""}` : ""}${!isNew && isOwner() ? `<button class="link" id="pr-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete pre-order completely</button>` : ""}`
     : `<div class="card" style="background:var(--surface-2)"><div class="t">${esc(p.item)}${p.details ? " · " + esc(p.details) : ""}</div><div class="note">${esc(p.customer)} · ${fdate(p.date)} · ${PRE_ST[p.status]?.[0]}${p.cancelNote ? " · " + esc(p.cancelNote) : ""}</div></div>
        ${p.status === "cancelled" ? `<button class="btn block" id="pr-reopen" style="margin-top:10px">Reopen</button>` : ""}${isOwner() ? `<button class="link" id="pr-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete pre-order completely</button>` : ""}`;
   openSheet(isNew ? "New pre-order" : "Pre-order", body(), b => {
     const read = () => { if (!$("#pr-c", b)) return; p.customer = $("#pr-c", b).value.trim(); p.item = $("#pr-i", b).value.trim(); p.details = $("#pr-d2", b).value.trim();
-      p.qty = Math.max(1, Math.round(num($("#pr-q", b).value) || 1)); p.price = r2(num($("#pr-p", b).value)); p.deposit = r2(num($("#pr-dp", b).value)); p.notes = $("#pr-n", b).value.trim(); };
+      p.qty = Math.max(1, Math.round(num($("#pr-q", b).value) || 1)); p.price = r2(num($("#pr-p", b).value)); if (!lockDep) p.deposit = r2(num($("#pr-dp", b).value)); p.notes = $("#pr-n", b).value.trim(); };
     const save = async (extra = {}) => { const {id, _new, ...data} = {at: new Date().toISOString(), ...p, ...extra}; await PJ.put("preorder", data, e?.id); };
     $$("[data-m]", b).forEach(x => x.onclick = () => { p.depMethod = x.dataset.m; $$("[data-m]", b).forEach(y => y.setAttribute("aria-pressed", y === x)); });
     if ($("#pr-pick", b)) $("#pr-pick", b).onclick = () => { read(); const snap = {...p}; productPicker("Link an item", (pid, v) => { const pr = PJ.derive().P.get(pid);
@@ -1994,7 +2023,8 @@ function bind(D) {
   const cs = $("#cnt-save"); if (cs) cs.onclick = () => { const n = countTotal(); confirmSheet(isOwner() ? "Save counts?" : "Send count to the owner?", isOwner() ? `${n} item${n === 1 ? "" : "s"} will be set to the number you counted.` : `${n} item${n === 1 ? "" : "s"} counted. The owner approves it before stock changes.`, isOwner() ? "Save counts" : "Send", saveCounts); };
   $$("[data-act=review-counts]").forEach(b => b.onclick = () => countReviewSheet());
   $$("[data-act=review-utang]").forEach(b => b.onclick = () => utangApprovalSheet());
-  $$("[data-act=review-prices]").forEach(b => b.onclick = () => priceChangeSheet());
+  $$("[data-act=review-prices]").forEach(b => b.onclick = () => staffCheckSheet());
+  $$("[data-act=refused]").forEach(b => b.onclick = () => refusedSheet());
   const per = $("#period"); if (per) per.onchange = () => { U.period = per.value; render(); };
   $$("[data-exp]").forEach(b => b.onclick = () => expenseSheet(D.expenses.find(e => e.id === b.dataset.exp)));
   $$("[data-act=new-po]").forEach(b => b.onclick = () => stockInSheet());
