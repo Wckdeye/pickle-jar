@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.8.0";
+const VERSION = "3.9.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -124,6 +124,7 @@ window.addEventListener("popstate", () => {
   if (ignorePop) { ignorePop = false; return; }
   if (sheetClose) { const f = sheetClose; sheetClose = null; f(); } else if (U.sub) { U.sub = null; render(); }
 });
+window.addEventListener("keydown", e => { if (e.key !== "Escape" || e.defaultPrevented) return; const cv = $(".custview"); if (cv) cv.remove(); else closeSheet(); });
 function confirmSheet(title, msg, okLabel, onOk, danger) {
   openSheet(title, `<p class="note" style="font-size:14.5px;color:var(--ink)">${msg}</p><div class="btns" style="margin-top:16px">
     <button class="btn" data-x>Cancel</button><button class="btn ${danger ? "danger" : "primary"}" id="cf-ok">${esc(okLabel)}</button></div>`,
@@ -255,19 +256,22 @@ function render() {
   const D = PJ.derive();
   const tabs = [["home", "Home", "home"], ["stock", "Stock", "box"], ["sell", "Sell", "cart"], ["utang", "Utang", "hand"], ["more", "More", "more"]];
   const cartN = U.cart.items.reduce((t, i) => t + i.qty, 0);
-  document.body.className = U.tab === "sell" && cartN && !U.sub ? "has-cart" : "";
-  const y = window.scrollY;
+  const onSell = U.tab === "sell" && !U.sub;
+  document.body.className = `app s-${U.sub || U.tab}${onSell && cartN ? " has-cart" : ""}`;
+  const y = window.scrollY, cpY = $("#cp-lines")?.scrollTop;
   keepFocus(() => {
     const off = U.offline || navigator.onLine === false || S.sync.state === "offline";
-    app.innerHTML = `${header(D)}<main class="stack" id="main">${off ? `<div class="offline">You're offline. Sales are saved on this phone and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
-      ${U.tab === "sell" && cartN && !U.sub ? cartPanel(D) : ""}
+    app.innerHTML = `${header(D)}<main class="stack" id="main">${off ? `<div class="offline">You're offline. Sales are saved on this device and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
+      ${onSell ? cartPanel(D) : ""}
       <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}>${k === "sell" ? `<span class="pill">${ic(i)}</span>` : ic(i)}${l}</button>`).join("")}</div></nav>`;
   });
   if (renderedTab === U.tab + (U.sub || "")) window.scrollTo(0, y); else window.scrollTo(0, 0);
   renderedTab = U.tab + (U.sub || "");
   bind(D);
+  // the receipt list jumps to the newest line when one is added, otherwise it stays where it was
+  const L = $("#cp-lines"); if (L) { L.scrollTop = cpY == null || U.cart.items.length > cpCount ? L.scrollHeight : cpY; cpCount = U.cart.items.length; }
 }
-let renderedTab = "";
+let renderedTab = "", cpCount = 0;
 
 function header(D) {
   const n = PJ.pendingCount(), st = S.sync; const off = U.offline || navigator.onLine === false || st.state === "offline";
@@ -335,7 +339,7 @@ function needsYou(D) {
 function ownerHome(D) {
   const [f, t] = periodRange(U.period); const r = PJ.report(f, t); const A = needsYou(D);
   const closedToday = D.closings.find(c => c.date === today());
-  return `${refusedAlert()}
+  return `${refusedAlert()}<div class="home2"><div class="hc">
   <section class="hero">
     <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="row" style="align-items:flex-start"><div class="grow"><div class="big">${peso(r.sales)}</div>
@@ -345,15 +349,15 @@ function ownerHome(D) {
       <div><div class="eyebrow">Net</div><div class="v ${r.net < 0 ? "bad" : "good"}">${peso(r.net)}</div></div></div>
   </section>
   ${A.length ? `<section class="card" style="padding:4px 14px"><div class="section-h" style="margin:10px 0 2px"><h2>Needs you</h2></div>${A.map(a => `<button class="alert" ${a.act ? `data-act="${a.act}"` : a.go ? `data-go="${a.go}"` : `data-stockf="${a.stockf}"`}><span class="dotn ${a.cls || ""}">${a.n}</span><span class="grow"><span class="t" style="display:block;font-weight:700">${esc(a.t)}</span><span class="s ell" style="display:block">${esc(a.s)}</span></span>${ic("chev")}</button>`).join("")}</section>` : ""}
+  <section class="card latest"><div class="section-h"><h2>Latest sales</h2><button class="link" data-go="sales">All sales</button></div>
+    ${D.allSales.length ? `<div class="list">${D.allSales.slice(0, 4).map(saleRow).join("")}</div>` : `<div class="empty">No sales yet.</div>`}</section></div><div class="hc">
   <button class="quick" data-go="cash"><span><span class="eyebrow">Cash on hand</span><span class="num" style="display:block;font-size:22px;font-weight:700">${peso(D.cashTotal)}</span>
     <span class="note">${PJ.ACCTS.filter(a => D.balances[a]).map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(" · ") || "No balances yet"}</span></span>
     ${closedToday ? `<span class="badge ok">Closed today</span>` : `<span class="btn" data-act="close-day" style="min-height:40px">Close day</span>`}</button>
   <div class="two"><button class="quick" data-tab="utang"><span><span class="eyebrow">Utang owed</span><span class="num warn" style="display:block;font-size:18px;font-weight:700">${peso(D.utang)}</span></span></button>
     <button class="quick" data-tab="stock"><span><span class="eyebrow">Stock at cost</span><span class="num" style="display:block;font-size:18px;font-weight:700">${peso(Math.round(D.inv.valueCost))}</span></span></button></div>
   ${r.top.length ? `<section class="card"><div class="section-h"><h2>Best sellers</h2></div><div class="list">
-    ${r.top.slice(0, 3).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold · ${peso(e.profit)} profit</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}
-  <section class="card"><div class="section-h"><h2>Latest sales</h2><button class="link" data-go="sales">All sales</button></div>
-    ${D.allSales.length ? `<div class="list">${D.allSales.slice(0, 4).map(saleRow).join("")}</div>` : `<div class="empty">No sales yet.</div>`}</section>`;
+    ${r.top.slice(0, 3).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold · ${peso(e.profit)} profit</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}</div></div>`;
 }
 function goalRing(D, sales) {
   const g = +D.settings.dailyGoal || 0; if (!g) return "";
@@ -367,7 +371,7 @@ function staffHome(D) {
   const arrived = D.preorders.filter(p => p.status === "arrived");
   const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
   const pendCount = D.counts.find(c => c.status === "pending" && !c.live && c.byId === S.user.id);
-  return `${refusedAlert()}
+  return `${refusedAlert()}<div class="home2"><div class="hc">
   <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
   <button class="quick" data-act="add-stock"><span><b>${ic("plus")} Add stock</b><span class="note" style="display:block">A delivery came in, or a new item for the shelf</span></span>${ic("chev")}</button>
   <section class="hero"><div class="row" style="align-items:flex-start"><div class="grow"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
@@ -375,10 +379,10 @@ function staffHome(D) {
     <div class="kpis">${PJ.ACCTS.slice(0, 3).map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v">${peso(r.byMethod[a] || 0)}</div></div>`).join("")}</div></section>
   ${declined.length ? `<section class="card" style="border-color:var(--bad)"><b class="bad">Utang not approved — collect payment</b><div class="list">${declined.map(saleRow).join("")}</div></section>` : ""}
   ${arrived.length ? `<section class="card"><div class="section-h"><h2>Ready for pickup</h2><button class="link" data-go="preorders">Pre-orders</button></div><div class="list">${arrived.map(p => `<button class="li" data-pre="${p.id}"><span class="thumb" style="font-size:13px">${esc(initials(p.customer))}</span><span class="grow"><span class="t ell" style="display:block">${esc(p.customer)} · ${esc(p.item)}</span><span class="s">${p.deposit ? peso(p.deposit) + " deposit paid" : "No deposit"}</span></span>${ic("chev")}</button>`).join("")}</div></section>` : ""}
-  ${pendCount ? `<div class="note" style="text-align:center">Your count from ${ftime(pendCount.at)} is waiting for the owner's approval.</div>` : ""}
+  </div><div class="hc">${pendCount ? `<div class="note" style="text-align:center">Your count from ${ftime(pendCount.at)} is waiting for the owner's approval.</div>` : ""}
   <section class="card"><div class="row"><span class="grow"><b>End of day</b><div class="note">${closedToday ? `Closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count the drawer before going home."}</div></span>${closedToday ? `<span class="badge ok">Done</span>` : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>
   <section class="card"><div class="section-h"><h2>Today's sales</h2><button class="link" data-go="sales">All</button></div>
-    ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section>`;
+    ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section></div></div>`;
 }
 // what staff did with money that the owner should see: price changes, discounts, voids, refunds
 const byOther = r => r.byId && r.byId !== S.user?.id;
@@ -409,7 +413,7 @@ function staffCheckSheet() {
     if ($("#cok-all", b)) $("#cok-all", b).onclick = () => ok(list.map(x => x.id));
   });
 }
-// changes this phone tried to save that the server refused (not allowed for this account)
+// changes this device tried to save that the server refused (not allowed for this account)
 function refusedSheet() {
   const list = PJ.refusedList();
   const KIND = {sale: "Sale", product: "Item", preorder: "Pre-order", return: "Return", payment: "Payment", count: "Count", adjust: "Stock change", customer: "Customer", closing: "Closing", expense: "Expense", setting: "Setting"};
@@ -519,7 +523,7 @@ function sellScreen(D) {
   return `${refusedAlert()}<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
     ${cats.length > 1 ? `<div class="chips"><button class="chip" data-cat="" aria-pressed="${!U.sellCat}">All</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${U.sellCat === c}">${cic(c)}${esc(c)}</button>`).join("")}</div>` : ""}</div>
     <div id="sell-res">${sellResults(D)}</div>
-    <p class="note" style="text-align:center;margin:0">Tap to add · hold for details</p>`;
+    <p class="note" style="text-align:center;margin:0">Tap to add · hold<span class="w-only"> or right-click</span> for details</p>`;
 }
 function sellResults(D) {
   const q = U.sellQ.trim().toLowerCase();
@@ -558,13 +562,20 @@ function cartTotals(D) {
   const paid = dep + (c.credit ? Math.min(num(c.paid), left) : left);
   return {sub: r2(sub), disc: r2(disc), total, dep, paid: r2(paid), owe: r2(total - paid), cogs: r2(cogs), fc: r2(fc), profit: r2(total - cogs - fc)};
 }
-// running receipt pinned above the tabs on the Sell screen: every line and the total, updated on each tap
+// running receipt on the Sell screen: pinned above the tabs on phones, a full column beside the products on wide screens
 function cartPanel(D) {
   const c = U.cart, t = cartTotals(D), n = c.items.reduce((a, i) => a + i.qty, 0), fr = c.freebies.reduce((a, i) => a + i.qty, 0);
-  return `<section class="cartpanel" id="cartpanel" aria-label="Current sale">
-    <div class="cp-lines" id="cp-lines">${c.items.map((i, k) => { const p = D.P.get(i.pid); return `<div class="cp-line"><span class="cp-q num">${i.qty}×</span><span class="grow cp-nm">${esc(pname(p, i.v))}</span><span class="amt">${peso(i.qty * num(i.price))}</span><button class="cp-x" data-cpdec="${k}" aria-label="Remove one ${esc(pname(p, i.v))}">−</button></div>`; }).join("")}
-    ${fr ? `<div class="cp-line muted"><span class="cp-q num">${fr}×</span><span class="grow cp-nm">Freebie${fr > 1 ? "s" : ""}</span><span class="amt">₱0</span><span class="cp-x" aria-hidden="true"></span></div>` : ""}</div>
-    <button class="cartbar" id="cartbar">${ic("cart")}<span class="grow" style="text-align:left">${n} item${n > 1 ? "s" : ""}${t.disc ? ` · ${peso(t.disc)} off` : ""} · Checkout</span><span class="amt">${peso(t.total)}</span></button></section>`;
+  return `<section class="cartpanel${n ? "" : " none"}" id="cartpanel" aria-label="Current sale"><h2 class="cp-h">Current sale</h2>
+    <div class="cp-lines" id="cp-lines">${n ? "" : `<div class="empty cp-empty">${ic("cart")}<span>Tap a product to start a sale.</span></div>`}${c.items.map((i, k) => { const p = D.P.get(i.pid); const nm = esc(pname(p, i.v)); return `<div class="cp-line">${thumb(p)}<span class="cp-q num">${i.qty}<i>×</i></span><span class="grow cp-nm">${nm}</span><span class="amt">${peso(i.qty * num(i.price))}</span><button class="cp-x" data-cpdec="${k}" aria-label="Remove one ${nm}">−</button><button class="cp-x cp-inc" data-cpinc="${k}" aria-label="Add one more ${nm}">+</button></div>`; }).join("")}
+    ${fr ? `<div class="cp-line free muted"><span class="cp-q num">${fr}<i>×</i></span><span class="grow cp-nm">Freebie${fr > 1 ? "s" : ""}</span><span class="amt">₱0</span><span class="cp-x" aria-hidden="true"></span></div>` : ""}</div>
+    ${n ? `<button class="cartbar" id="cartbar">${ic("cart")}<span class="grow" style="text-align:left">${n} item${n > 1 ? "s" : ""}${t.disc ? ` · ${peso(t.disc)} off` : ""} · Checkout</span><span class="amt">${peso(t.total)}</span></button>` : ""}</section>`;
+}
+// staff can't put more in a sale than what's in stock; says why and returns false
+function canAddOne(D, p, v) {
+  const vs = (p.variants || []).length; const has = vs ? D.stockOf(p.id, v) : D.stockOf(p.id);
+  const inCart = U.cart.items.filter(i => i.pid === p.id && (!vs || (i.v || "") === (v || ""))).reduce((t, i) => t + i.qty, 0);
+  if (isOwner() || D.isKit(p) || inCart < has) return true;
+  buzz(30); toast(has <= 0 ? `${pname(p, v)} is out of stock — use Add stock if it just came in` : `Only ${has} of ${pname(p, v)} in stock`, true); return false;
 }
 const doneLabel = t => `${t.owe > 0 ? "Save with utang" : "Complete sale"} · ${peso(r2(t.total - t.dep))}`;
 // the "sealed" moment: jar lid drops on, tick draws in
@@ -775,7 +786,7 @@ function receiptText(s) {
 }
 async function shareText(text, title) {
   try { if (navigator.share) { await navigator.share({title, text}); return; } } catch (e) { if (e.name === "AbortError") return; }
-  try { await navigator.clipboard.writeText(text); toast("Receipt copied — paste it in Messenger"); } catch { toast("Couldn't share on this phone", true); }
+  try { await navigator.clipboard.writeText(text); toast("Receipt copied — paste it in Messenger"); } catch { toast("Couldn't share on this device", true); }
 }
 function receiptSheet(s, fresh) {
   const D = PJ.derive(); const own = isOwner(); const left = D.saleLeft.get(s.id) ?? r2(s.total - s.paid);
@@ -875,10 +886,10 @@ function stockResults(D) {
     return !q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q);
   });
   if (!items.length) return `<div class="empty">${D.products.length ? "Nothing here." : "No products yet."}</div>`;
-  return `<div class="card" style="padding:4px 12px"><div class="list">${items.map(p => { const s = D.stockOf(p.id);
+  return `<div class="card stockcards" style="padding:4px 12px"><div class="list">${items.map(p => { const s = D.stockOf(p.id);
     return `<button class="li" data-product="${p.id}">${thumb(p)}<span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span>
       <span class="s">${(p.variants || []).length ? p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${esc(v.name)} ${D.stockOf(p.id, v.name)}</span>`).join("") : esc([p.freebie ? "Freebie" : p.consign ? "Consignment · " + (p.consignor || "") : "", p.brand, p.category].filter(Boolean).join(" · "))}</span></span>
-      <span class="right"><span class="badge ${s <= 0 ? "out" : s <= (+p.low || 0) ? "low" : "ok"}">${s}</span><span class="s num" style="display:block;margin-top:3px">${peso(p.price)}</span>${own ? `<span class="s num" style="display:block">cost ${peso(Math.round(p.cost || 0))}</span>` : ""}</span></button>`; }).join("")}</div></div>`;
+      <span class="right sc-n"><span class="badge ${s <= 0 ? "out" : s <= (+p.low || 0) ? "low" : "ok"}">${s}</span><span class="s num" style="display:block;margin-top:3px">${peso(p.price)}</span>${own ? `<span class="s num" style="display:block">cost ${peso(Math.round(p.cost || 0))}</span>` : ""}</span></button>`; }).join("")}</div></div>`;
 }
 function productSheet(pid) {
   const D = PJ.derive(); const p = D.P.get(pid); if (!p) return;
@@ -886,8 +897,8 @@ function productSheet(pid) {
   const mv = (D.moves.get(p.id) || []).slice(0, 40);
   openSheet(pname(p), `
     <div class="row" style="align-items:flex-start;gap:14px">
-      ${own ? `<label class="thumb" style="width:84px;height:84px;border-radius:16px;font-size:12px;cursor:pointer;flex-direction:column;gap:2px;flex:none" aria-label="${p.photo ? "Change photo" : "Take a photo"}">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : `${ic("camera")}<span>Add photo</span>`}<input type="file" accept="image/*" capture="environment" id="ps-cam" hidden></label>`
-        : `<span class="thumb" style="width:84px;height:84px;border-radius:16px;font-size:26px">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p.brand || p.name))}</span>`}
+      ${own ? `<label class="thumb ps-photo${p.photo ? " has" : ""}" style="border-radius:16px;font-size:12px;cursor:pointer;flex-direction:column;gap:2px;flex:none" aria-label="${p.photo ? "Change photo" : "Take a photo"}">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : `${ic("camera")}<span>Add photo</span>`}<input type="file" accept="image/*" capture="environment" id="ps-cam" hidden></label>`
+        : `<span class="thumb ps-photo${p.photo ? " has" : ""}" style="border-radius:16px;font-size:26px">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p.brand || p.name))}</span>`}
       <div class="grow">${p.freebie ? `<span class="badge">Freebie item</span> ` : p.consign ? `<span class="badge low">Consignment · ${esc(p.consignor || "")}</span> ` : ""}<div class="muted" style="font-size:13px">${esc([p.brand, p.category, p.sku].filter(Boolean).join(" · "))}</div>
         <div class="num" style="font-size:24px;font-weight:600;margin-top:4px">${peso(p.price)}</div>
         ${own ? `<div class="note">${p.consign ? "Owner gets" : (D.lots.get(p.id) || []).some(l => l.left > 0) ? "Cost (avg of shelf)" : "Cost"} ${peso(p.cost || 0)} · <span class="${m < D.settings.minMargin ? "warn" : "gold"}">${m.toFixed(1)}% margin</span> · ${peso((p.price || 0) - (p.cost || 0))} per sale</div>` : ""}
@@ -1077,8 +1088,8 @@ function utangScreen(D) {
 function utResults(owing, settled) {
   const row = c => `<button class="li" data-cust="${esc(c.key)}"><span class="thumb" style="font-size:13px">${esc(initials(c.name))}</span><span class="grow"><span class="t ell" style="display:block">${esc(c.name)}</span>
     <span class="s">${c.open.length ? `${c.open.length} unpaid sale${c.open.length > 1 ? "s" : ""} · since ${fdate(c.open[0].sale.date)}` : c.sales.length ? `${c.sales.length} purchase${c.sales.length > 1 ? "s" : ""}` : "No purchases yet"}${c.phone ? " · " + esc(c.phone) : ""}</span></span><span class="amt ${c.owed > 0 ? "warn" : "good"}">${c.owed > 0 ? peso(c.owed) : "✓"}</span></button>`;
-  return `${owing.length ? `<div class="card" style="padding:4px 12px"><div class="list">${owing.map(row).join("")}</div></div>` : `<div class="empty">No one owes the shop anything. 🎉</div>`}
-    ${settled.length ? `<button class="link" id="ut-paid" style="margin-top:4px">${U.utPaid ? "Hide" : "Show"} customers with no balance (${settled.length})</button>${U.utPaid ? `<div class="card" style="padding:4px 12px;margin-top:8px"><div class="list">${settled.map(row).join("")}</div></div>` : ""}` : ""}`;
+  return `${owing.length ? `<div class="card" style="padding:4px 12px"><div class="list cols">${owing.map(row).join("")}</div></div>` : `<div class="empty">No one owes the shop anything. 🎉</div>`}
+    ${settled.length ? `<button class="link" id="ut-paid" style="margin-top:4px">${U.utPaid ? "Hide" : "Show"} customers with no balance (${settled.length})</button>${U.utPaid ? `<div class="card" style="padding:4px 12px;margin-top:8px"><div class="list cols">${settled.map(row).join("")}</div></div>` : ""}` : ""}`;
 }
 function customerSheet(key) {
   const D = PJ.derive(); const c = D.customers.find(x => x.key === key); if (!c) return;
@@ -1165,12 +1176,12 @@ function moreScreen(D) {
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
       <div class="sep"></div>
-      <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this phone is saved to the shop database."}
+      <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this device is saved to the shop database."}
       ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
       <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
       ${needChrome() ? `<a class="btn block" href="${chromeLink()}" style="margin-top:10px;border-color:var(--warn)">Printing needs Chrome · Open in Chrome</a>` : ""}
-      <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this phone</button>
-      <div class="lbl" style="margin:14px 0 6px">Look on this phone</div>
+      <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this device</button>
+      <div class="lbl" style="margin:14px 0 6px">Look on this device</div>
       <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
       <p class="note" style="text-align:center;margin:12px 0 0">Pickle Jar app v${VERSION} · works offline</p></div>`;
 }
@@ -1620,7 +1631,7 @@ function countScreen(D) {
     <div class="card" style="padding:6px 12px"><div class="section-h" style="margin:6px 0"><h2 style="font-size:15px">New items</h2><button class="link" data-act="new-item">${ic("plus")} Add new item</button></div>
       ${U.newItems.length ? `<div class="list">${U.newItems.map((n, i) => `<button class="li" data-ni="${i}" style="padding:8px 2px">${n.photo ? `<span class="thumb"><img src="${esc(n.photo)}" alt=""></span>` : `<span class="thumb">${esc(initials(n.name))}</span>`}<span class="grow"><span class="t ell" style="display:block;font-size:14.5px">${esc(n.name)}</span><span class="s">${peso(n.price)}${own && n.cost ? ` · cost ${peso(n.cost)}` : ""}${n.category ? " · " + esc(n.category) : ""}</span></span><span class="badge ok">${n.qty}</span></button>`).join("")}</div>`
         : `<p class="note" style="margin:0 0 8px">Found something on the shelf that isn't in the app? Add it here with its price and count.</p>`}</div>
-    ${rows.length ? [...groups].map(([g, rs]) => `<div class="group-h" style="margin-bottom:-8px">${esc(g)}</div><div class="card" style="padding:2px 12px"><div class="list">${rs.map(r => { const k = r.p.id + "|" + r.v; const cur = D.stockOf(r.p.id, (r.p.variants || []).length ? r.v : ""); const val = U.counts[k] ?? "";
+    ${rows.length ? [...groups].map(([g, rs]) => `<div class="group-h" style="margin-bottom:-8px">${esc(g)}</div><div class="card" style="padding:2px 12px"><div class="list cols">${rs.map(r => { const k = r.p.id + "|" + r.v; const cur = D.stockOf(r.p.id, (r.p.variants || []).length ? r.v : ""); const val = U.counts[k] ?? "";
       return `<div class="li" style="padding:8px 2px">${r.color ? `<span class="thumb" style="background:${esc(r.color)};color:#111">${esc(initials(r.v))}</span>` : thumb(r.p)}<span class="grow"><span class="t ell" style="display:block;font-size:14.5px">${esc(pname(r.p))}</span><span class="s">${r.v ? esc(r.v) : r.un ? "Unassigned" : esc(r.p.brand || "")}${own ? `${r.v || r.un || r.p.brand ? " · " : ""}app says ${cur}` : ""}</span></span>
         <div class="stepper big"><button data-cm1="${esc(k)}" aria-label="Less">−</button><input class="cnt" data-cnt="${esc(k)}" id="cnt-${esc(k.replace(/[^a-z0-9]/gi, ""))}" inputmode="numeric" placeholder="" value="${esc(val)}" aria-label="Count for ${esc(pname(r.p, r.v))}" style="border:0;background:none;color:inherit"><button data-cp1="${esc(k)}" aria-label="More">+</button></div></div>`; }).join("")}</div></div>`).join("")
       : `<div class="empty">${D.products.length ? "Nothing matches." : "Add your products first, then count them here."}</div>`}
@@ -1892,7 +1903,7 @@ function tagsScreen(D) {
     ${cats.length > 1 ? `<div class="seg" style="margin-bottom:4px"><button class="chip" data-tcat="" aria-pressed="${!U.tagCat}">All</button>${cats.map(k => `<button class="chip" data-tcat="${esc(k)}" aria-pressed="${U.tagCat === k}">${esc(k)}</button>`).join("")}</div>` : ""}
     <div class="lbl" style="margin:6px 0 6px">Quick fill${U.tagCat || q ? " (only the items shown)" : ""}</div>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:0"><button class="chip" id="tg-all">1 tag each</button><button class="chip" id="tg-stock">1 tag per piece in stock</button></div>
-    ${prods.length ? `<div class="card" style="padding:4px 12px"><div class="list">${list.map(p => { const s = sel[p.id] || {}; const k = s.q || 0;
+    ${prods.length ? `<div class="card" style="padding:4px 12px"><div class="list cols">${list.map(p => { const s = sel[p.id] || {}; const k = s.q || 0;
       return `<div class="li"><span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span><span class="s num">${peso(p.price)}${p.sku ? " · " + esc(p.sku) : ""} · ${D.stockOf(p.id)} in stock</span>
         ${k ? `<label class="s" style="display:flex;align-items:center;gap:6px;margin-top:6px">Was ₱ <input class="in-text num" data-twas="${p.id}" inputmode="decimal" value="${esc(s.was || "")}" placeholder="optional" style="width:110px;min-height:36px;padding:6px 10px"></label>` : ""}</span>
         <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><input class="in-text num" data-tqn="${p.id}" inputmode="numeric" value="${k || ""}" placeholder="0" aria-label="Number of tags" style="width:52px;min-height:40px;padding:6px;text-align:center"><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
@@ -1933,7 +1944,7 @@ async function connectLabel(kind) {
   try { await PJPrint.disconnect("label"); const t = await PJPrint.connect("label", kind); toast("Connected: " + t.name); } catch (e) { prnError(e); }
   render();
 }
-// sends tags; until a language is confirmed on this phone, asks "did it print?" and tries the next language if not
+// sends tags; until a language is confirmed on this device, asks "did it print?" and tries the next language if not
 const LANGS = ["ypl", "tspl", "escpos"];
 async function sendTags(rows, c, tryLang) {
   const lang = tryLang || (c.lbLang === "auto" ? (c.lbOK || "auto") : c.lbLang);
@@ -1972,7 +1983,7 @@ async function printTagsNow(D, how) {
   } catch (e) { prnError(e); }
 }
 
-/* ---- printers on this phone ---- */
+/* ---- printers on this device ---- */
 function printerSheet(warn) {
   const draw = () => { const c = prnCfg(); const sup = window.PJPrint?.support() || {};
     const chip = (attr, val, cur, label, dis) => `<button class="chip" data-${attr}="${val}" aria-pressed="${String(cur) === String(val)}" ${dis ? "disabled" : ""}>${label}</button>`;
@@ -1994,7 +2005,7 @@ function printerSheet(warn) {
       <div class="btns" style="margin-top:10px">${c.lbVia === "direct" && window.PJPrint?.connected("label") ? `<button class="btn" id="pr-ldis">Disconnect</button>` : ""}${c.lbVia === "direct" ? `<button class="btn" id="pr-lconn">Connect</button>` : ""}<button class="btn primary" id="pr-ltest">${ic("printer")} Test tag</button></div></div>`; };
   const sample = {name: "Sample paddle 16mm", det: "Test print · 50 × 30 mm", cat: "Paddle", price: "6500", was: "", code: "TEST-001", qty: 1};
   const testSale = () => ({id: "test", no: "TEST", at: new Date().toISOString(), date: today(), by: S.member?.name || "", items: [{name: "Test item", qty: 2, price: 250}], total: 500, paid: 500, method: "Cash", tendered: 1000, change: 500});
-  openSheet("Printers on this phone", `<div id="prn"></div>`, b => {
+  openSheet("Printers on this device", `<div id="prn"></div>`, b => {
     const box = $("#prn", b);
     const paint = () => { box.innerHTML = draw(); wire(); };
     const wire = () => {
@@ -2030,10 +2041,11 @@ function bind(D) {
   $$("[data-act=new-product]").forEach(b => b.onclick = () => productForm(null));
   $$("[data-act=add-stock]").forEach(b => b.onclick = () => addStockSheet());
   bindLists();
-  const sb = $("#syncbtn"); if (sb) sb.onclick = () => { PJ.syncNow().then(() => { const n = PJ.pendingCount(); toast(S.sync.state === "ok" ? (n ? `${n} still waiting` : "All synced") : navigator.onLine === false ? "You're offline — changes are saved on this phone" : "Couldn't sync: " + S.sync.error, S.sync.state === "err"); }); };
+  const sb = $("#syncbtn"); if (sb) sb.onclick = () => { PJ.syncNow().then(() => { const n = PJ.pendingCount(); toast(S.sync.state === "ok" ? (n ? `${n} still waiting` : "All synced") : navigator.onLine === false ? "You're offline — changes are saved on this device" : "Couldn't sync: " + S.sync.error, S.sync.state === "err"); }); };
   const cb = $("#cartbar"); if (cb) cb.onclick = checkoutSheet;
-  const cp = $("#cartpanel"); if (cp) { const L = $("#cp-lines"); L.scrollTop = L.scrollHeight; document.body.style.setProperty("--cart-h", cp.offsetHeight + "px");
-    $$("[data-cpdec]", cp).forEach(x => x.onclick = () => { const k = +x.dataset.cpdec; if (--U.cart.items[k].qty <= 0) U.cart.items.splice(k, 1); saveCart(); buzz(); render(); }); }
+  const cp = $("#cartpanel"); if (cp) { document.body.style.setProperty("--cart-h", cp.offsetHeight + "px");
+    $$("[data-cpdec]", cp).forEach(x => x.onclick = () => { const k = +x.dataset.cpdec; if (--U.cart.items[k].qty <= 0) U.cart.items.splice(k, 1); saveCart(); buzz(); render(); });
+    $$("[data-cpinc]", cp).forEach(x => x.onclick = () => { const i = U.cart.items[+x.dataset.cpinc]; const p = D.P.get(i.pid); if (p && !canAddOne(D, p, i.v)) return; i.qty++; saveCart(); buzz(); render(); }); }
   const live = (id, key, part, fn) => { const el = $("#" + id); if (el) el.oninput = e => { U[key] = e.target.value; const box = $("#" + part); if (box) { box.innerHTML = fn(PJ.derive()); bindLists(); } }; };
   live("sell-q", "sellQ", "sell-res", sellResults);
   live("stock-q", "stockQ", "stock-res", stockResults);
@@ -2099,13 +2111,11 @@ function bindLists() {
   const D = PJ.derive();
   $$("[data-add]").forEach(b => {
     let timer = null, held = false;
-    b.onpointerdown = () => { held = false; timer = setTimeout(() => { held = true; buzz(25); productSheet(b.dataset.add); }, 520); };
+    b.onpointerdown = e => { held = false; clearTimeout(timer); if (e.button) return; timer = setTimeout(() => { held = true; buzz(25); productSheet(b.dataset.add); }, 520); };
     b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(timer);
-    b.oncontextmenu = e => e.preventDefault();
+    b.oncontextmenu = e => { e.preventDefault(); if (e.pointerType === "mouse") { clearTimeout(timer); productSheet(b.dataset.add); } };
     b.onclick = e => { if (held) { held = false; return; } const p = D.P.get(b.dataset.add);
-      const inCart = (v, all) => U.cart.items.filter(i => i.pid === p.id && (all || (i.v || "") === (v || ""))).reduce((t, i) => t + i.qty, 0);
-      const go = v => { const has = (p.variants || []).length ? D.stockOf(p.id, v) : D.stockOf(p.id);
-        if (!isOwner() && !D.isKit(p) && inCart(v, !(p.variants || []).length) >= has) { buzz(30); return toast(has <= 0 ? `${pname(p, v)} is out of stock — use Add stock if it just came in` : `Only ${has} of ${pname(p, v)} in stock`, true); }
+      const go = v => { if (!canAddOne(D, p, v)) return;
         addToCart(p.id, v); buzz(); render(); const nb = $(`[data-add="${p.id}"]`); if (nb) { nb.classList.add("bump"); } };
       const vb = e.target.closest("[data-addv]"); if (vb) return go(vb.dataset.addv);
       if ((p.variants || []).length) pickVariant(p, go); else go(""); };
