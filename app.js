@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.9.0";
+const VERSION = "3.10.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -150,29 +150,80 @@ async function boot() {
   S.api = window.PJ_API || PJ.supabaseApi();
   await PJ.loadLocal().catch(() => {});
   const cached = await PJ.idb.get("me").catch(() => null);
-  let session = null, failed = false;
-  try { session = await Promise.race([S.api.session(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 5000))]); }
-  catch { failed = true; }
-  if (session) await enter(session.user, cached);
-  else if (cached && (failed || navigator.onLine === false)) { S.user = {id: cached.user_id, email: cached.email}; S.member = cached; U.offline = true; }
+  S.devId = await PJ.deviceRecId(deviceCode()).catch(() => null);
+  const known = cached && ["owner", "staff"].includes(cached.role);
+  const useCached = () => { S.user = {id: cached.user_id, email: cached.email}; S.member = cached; };
+  const fast = known && PJ.isStore(); // store device: open from what's saved here, connect in the background
+  if (fast) { useCached(); keepStorage(); }
+  else {
+    let session = null, failed = false;
+    try { session = await PJ.limited(5000, () => S.api.session()); } catch { failed = true; }
+    if (session) await enter(session.user, cached).catch(e => { U.authMsg = e.message; });
+    else if (cached && (failed || navigator.onLine === false)) { useCached(); U.offline = true; }
+    else if (known && PJ.pendingCount()) { useCached(); U.needSignIn = true; } // signed out by the server with unsent changes: keep them
+  }
   if (S.member?.role === "staff") U.tab = "sell"; // staff phones open on the Sale screen
   booted = true; render();
   S.api.onAuth(async (ev, s) => {
-    if (ev === "PASSWORD_RECOVERY") { if (s) await enter(s.user, cached); render(); newPasswordSheet(); return; }
-    if (ev === "SIGNED_IN" && s && (!S.user || S.user.id !== s.user.id)) { await enter(s.user, await PJ.idb.get("me").catch(() => null)); render(); }
-    if (ev === "SIGNED_OUT" && S.user && !U.offline) { await wipeLocal(); render(); }
+    if (ev === "PASSWORD_RECOVERY") { if (s) await enter(s.user, cached).catch(e => { U.authMsg = e.message; }); render(); newPasswordSheet(); return; }
+    if (ev === "SIGNED_IN" && s && !U.signing && (!S.user || S.user.id !== s.user.id)) { await enter(s.user, await PJ.idb.get("me").catch(() => null)).catch(e => { U.authMsg = e.message; }); render(); }
+    // the sign-in ended without the person asking: never throw away what hasn't been sent
+    if (ev === "SIGNED_OUT" && S.user && !U.signingOut) { if (PJ.pendingCount() || PJ.isStore() || U.offline) U.needSignIn = true; else await wipeLocal(); render(); }
   });
-  PJ.onChange(() => { if (booted) scheduleRender(); });
-  window.addEventListener("online", () => { U.offline = false; refreshMe(); PJ.syncNow(); });
+  let okAt = S.sync.last, wasStore = PJ.isStore();
+  PJ.onChange(() => {
+    if (S.sync.last !== okAt) { okAt = S.sync.last; if (okAt) { U.offline = false; U.needSignIn = false; if (!U.meChecked) refreshMe(); warmFonts(); warmPhotos(); } }
+    if (S.user && PJ.isStore() !== wasStore) { wasStore = !wasStore; toast(wasStore ? "Store device is on" : "Store device is off"); if (wasStore) keepStorage(); }
+    if (booted) scheduleRender();
+  });
+  if (fast) connect();
+  window.addEventListener("online", () => { U.offline = false; refreshMe(); PJ.syncNow({fresh: true}); });
   window.addEventListener("offline", () => render());
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { refreshMe(); PJ.syncNow(); } });
   setInterval(() => { if (document.visibilityState === "visible" && S.user) { PJ.syncNow(); movePhotos().catch(() => {}); } }, 20000);
-  S.onAuthLost = async () => { try { const s = await S.api.session(); if (!s) toast("Please sign in again to keep syncing.", true); } catch {} };
+  S.onAuthLost = async () => { try { const s = await PJ.limited(10000, () => S.api.session()); if (!s && S.user && !U.needSignIn) { U.needSignIn = true; render(); } } catch {} };
+}
+// store device: check the sign-in and send in the background, after the app is already open
+async function connect() {
+  let s; try { s = await PJ.limited(20000, () => S.api.session()); } catch { return; } // no signal: the regular tries carry on
+  if (!s) { U.needSignIn = true; return render(); }
+  refreshMe(); PJ.syncNow();
+}
+// a short code that names this device, so the owner can pick it from their own phone
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function deviceCode() {
+  let c = pref.get("device", "");
+  if (!c) { c = [...crypto.getRandomValues(new Uint32Array(6))].map(n => CODE_CHARS[n % CODE_CHARS.length]).join(""); pref.set("device", c); }
+  return c;
+}
+const showCode = c => c.slice(0, 3) + "-" + c.slice(3);
+const keepStorage = () => { try { navigator.storage?.persist?.().catch(() => {}); } catch {} }; // ask the browser not to clear this device's saved sales
+// save the font list too, so opening the app never waits for it on weak wifi
+async function warmFonts() {
+  const u = document.querySelector('link[rel="stylesheet"][href*="fonts.googleapis.com"]')?.href;
+  if (!u || !window.caches || !navigator.serviceWorker?.controller) return;
+  try { const c = await caches.open("pj-media"); if (await c.match(u, {ignoreVary: true})) return;
+    const res = await PJ.limited(20000, signal => fetch(u, {mode: "cors", credentials: "omit", signal})); if (res.ok) await c.put(u, res); } catch {}
+}
+// store device: save product photos ahead of time so they show with no wifi
+let warming = false;
+async function warmPhotos() {
+  if (warming || !PJ.isStore() || !window.caches || !navigator.serviceWorker?.controller) return; warming = true;
+  try { const c = await caches.open("pj-media"); let n = 0;
+    for (const r of PJ.list("product")) { const u = String(r.data.photo || ""); if (!u.startsWith("http") || await c.match(u, {ignoreVary: true})) continue;
+      const res = await PJ.limited(20000, signal => fetch(u, {mode: "cors", credentials: "omit", signal})); if (res.ok) await c.put(u, res); if (++n >= 10) break; } }
+  catch {} finally { warming = false; }
 }
 async function enter(user, cached) {
-  S.user = user; U.offline = false;
+  const mine = cached && cached.user_id === user.id;
+  if (cached && !mine && PJ.pendingCount()) { // another person's unsent changes are on this device: don't erase them
+    U.signingOut = true; try { await S.api.signOut(); } finally { U.signingOut = false; }
+    throw new Error(`This device still has unsent changes from ${cached.email}. Sign in with that account first so they can be sent.`);
+  }
+  S.user = user; U.offline = false; U.needSignIn = false; U.authMsg = "";
   let m = null;
-  try { m = await S.api.me(user.id); } catch { m = cached && cached.user_id === user.id ? cached : null; }
+  try { m = await PJ.limited(mine ? 5000 : 15000, () => S.api.me(user.id)); U.meChecked = true; }
+  catch { if (!mine) { S.user = null; throw new Error("Couldn't reach the shop database. Check the internet, then try again."); } m = cached; }
   if (cached && cached.user_id !== user.id) { await PJ.idb.wipe(); await PJ.loadLocal(); }
   S.member = m || {user_id: user.id, email: user.email, role: "pending", name: ""};
   await PJ.idb.set("me", S.member).catch(() => {});
@@ -180,13 +231,14 @@ async function enter(user, cached) {
 }
 async function refreshMe() {
   if (!S.user || U.offline) return;
-  try { const m = await S.api.me(S.user.id); if (m) { const changed = m.role !== S.member?.role; S.member = m; await PJ.idb.set("me", m); if (changed) { render(); if (["owner", "staff"].includes(m.role)) PJ.syncNow(); } } } catch {}
+  try { const m = await PJ.limited(15000, () => S.api.me(S.user.id)); U.meChecked = true; if (m && S.user) { const changed = m.role !== S.member?.role; S.member = m; await PJ.idb.set("me", m); if (changed) { render(); if (["owner", "staff"].includes(m.role)) PJ.syncNow(); } } } catch {}
 }
-async function wipeLocal() { await PJ.idb.wipe().catch(() => {}); S.recs = new Map(); S.user = null; S.member = null; U.cart = newCart(); saveCart();
+async function wipeLocal() { await PJ.idb.wipe().catch(() => {}); S.recs = new Map(); S.sync.last = 0; S.sync.state = "idle"; U.needSignIn = false; U.meChecked = false; S.user = null; S.member = null; U.cart = newCart(); saveCart();
   U.counts = {}; pref.set("counts", {}); U.newItems = []; pref.set("newItems", []); try { localStorage.removeItem(PJ.REFUSED_KEY); } catch {} PJ.loadLocal(); }
 async function signOut() {
   const n = PJ.pendingCount();
-  const go = async () => { await S.api.signOut(); await wipeLocal(); U.tab = "home"; U.sub = null; render(); };
+  if (n && PJ.isStore() && !isOwner()) { sendSheet(); return toast("Send these first, then sign out", true); }
+  const go = async () => { U.signingOut = true; try { await S.api.signOut(); await wipeLocal(); } finally { U.signingOut = false; } U.tab = "home"; U.sub = null; render(); };
   if (n) confirmSheet("Sign out?", `${n} change${n > 1 ? "s haven't" : " hasn't"} been sent to the shop database yet. Connect to the internet first, or they'll be lost.`, "Sign out anyway", go, true);
   else go();
 }
@@ -212,7 +264,7 @@ function authScreen(mode = "in", msg = "") {
   $("#a-sw").onclick = () => authScreen(mode === "in" ? "up" : "in");
   if ($("#a-rs")) $("#a-rs").onclick = () => authScreen("reset");
   $("#af").onsubmit = async e => {
-    e.preventDefault(); const err = $("#a-err"); const btn = $("#a-go"); err.textContent = ""; btn.disabled = true;
+    e.preventDefault(); const err = $("#a-err"); const btn = $("#a-go"); err.textContent = ""; btn.disabled = true; U.signing = true;
     const email = $("#a-email").value.trim(), pw = $("#a-pw")?.value || "";
     try {
       if (mode === "reset") { await S.api.resetPassword(email); err.style.color = "var(--good)"; err.textContent = "Check your email for the reset link."; btn.disabled = false; return; }
@@ -226,7 +278,7 @@ function authScreen(mode = "in", msg = "") {
       btn.disabled = false;
       err.textContent = /Invalid login/i.test(ex.message) ? "Wrong email or password." : /not confirmed/i.test(ex.message) ? "Please confirm your email first (check your inbox), then sign in." :
         /fetch|network/i.test(ex.message) ? "No internet. You need internet to sign in the first time." : ex.message || "Something went wrong.";
-    }
+    } finally { U.signing = false; }
   };
 }
 function newPasswordSheet() {
@@ -250,7 +302,7 @@ let rq = false;
 function scheduleRender() { if (rq) return; rq = true; requestAnimationFrame(() => { rq = false; render(); }); }
 function render() {
   if (!booted) return;
-  if (!S.user) return authScreen();
+  if (!S.user) return authScreen("in", U.authMsg || "");
   if (!["owner", "staff"].includes(S.member?.role)) return pendingScreen();
   if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash"].includes(U.sub)) U.sub = null;
   const D = PJ.derive();
@@ -261,7 +313,7 @@ function render() {
   const y = window.scrollY, cpY = $("#cp-lines")?.scrollTop;
   keepFocus(() => {
     const off = U.offline || navigator.onLine === false || S.sync.state === "offline";
-    app.innerHTML = `${header(D)}<main class="stack" id="main">${off ? `<div class="offline">You're offline. Sales are saved on this device and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
+    app.innerHTML = `${header(D)}<main class="stack" id="main">${syncBanner()}${off && !PJ.isStore() && !U.needSignIn ? `<div class="offline">You're offline. Sales are saved on this device and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
       ${onSell ? cartPanel(D) : ""}
       <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}>${k === "sell" ? `<span class="pill">${ic(i)}</span>` : ic(i)}${l}</button>`).join("")}</div></nav>`;
   });
@@ -275,10 +327,89 @@ let renderedTab = "", cpCount = 0;
 
 function header(D) {
   const n = PJ.pendingCount(), st = S.sync; const off = U.offline || navigator.onLine === false || st.state === "offline";
-  const cls = st.busy ? "busy pending" : off ? (n ? "pending" : "") : st.state === "err" ? "err" : n ? "pending" : st.state === "ok" ? "ok" : "";
-  const txt = st.busy ? "Syncing" : off ? (n ? `Offline · ${n} to send` : "Offline") : st.state === "err" ? "Sync issue" : n ? `${n} to send` : st.state === "ok" ? "Synced" : "Connecting";
-  return `<header class="top"><div class="brand"><div class="jar">${ic("jar")}</div><div style="min-width:0"><h1>${esc(D.settings.shopName)}</h1><small>${esc(S.member.name || S.member.email || "")} · ${S.member.role}</small></div></div>
+  const store = PJ.isStore(), busy = st.busy && (!store || st.manual);
+  const cls = busy ? "busy pending" : U.needSignIn ? "err" : off ? (n ? "pending" : "") : st.state === "err" ? "err" : n ? "pending" : st.state === "ok" ? "ok" : "";
+  const txt = busy ? (store ? "Sending" : "Syncing") : U.needSignIn ? "Sign in again" : store ? (n ? `${n} to send` : st.last ? "Sent " + when(st.last) : "Not sent yet")
+    : off ? (n ? `Offline · ${n} to send` : "Offline") : st.state === "err" ? "Sync issue" : n ? `${n} to send` : st.state === "ok" ? "Synced" : "Connecting";
+  return `<header class="top"><div class="brand"><div class="jar">${ic("jar")}</div><div style="min-width:0"><h1>${esc(D.settings.shopName)}</h1><small>${esc(S.member.name || S.member.email || "")} · ${S.member.role}${store ? " · store device" : ""}</small></div></div>
     <button class="sync ${cls}" id="syncbtn" aria-label="Sync status: ${txt}"><i></i>${txt}</button></header>`;
+}
+
+/* ---- store device: what's unsent, Send now, and the owner's device list ---- */
+const when = t => { const iso = new Date(t).toISOString(), d = today(new Date(t)); return d === today() ? ftime(iso) : fdate(d); };
+function unsent() {
+  let sales = 0, other = 0; for (const r of S.recs.values()) if (r._dirty) r.kind === "sale" ? sales++ : other++;
+  const s = k => k === 1 ? "" : "s";
+  return {n: sales + other, text: [sales && `${sales} sale${s(sales)}`, other && `${other} other change${s(other)}`].filter(Boolean).join(" and ")};
+}
+function syncBanner() {
+  const u = unsent();
+  if (U.needSignIn) return `<button class="offline act" data-act="signin">Sign in again to keep sending. ${u.n ? `${u.text} saved on this device.` : "You can keep selling."}</button>`;
+  if (PJ.isStore() && u.n && S.sync.last && Date.now() - S.sync.last > 864e5) return `<button class="offline act" data-act="sync">${u.text} not sent. Last sent ${when(S.sync.last)}. Tap to send.</button>`;
+  return "";
+}
+function signInSheet() {
+  const email = S.user.email || S.member.email;
+  openSheet("Sign in again", `<p class="note" style="margin-top:-6px">Everything on this device is still saved. Sign in as <b>${esc(email)}</b> to send it.</p>
+    <form id="si"><div class="field"><label for="si-pw">Password</label><input class="in-text" id="si-pw" type="password" autocomplete="current-password" required></div>
+    <div class="err" id="si-err" role="alert"></div><button class="btn primary block" id="si-go">Sign in</button></form>`, b => {
+    $("#si", b).onsubmit = async e => { e.preventDefault(); const go = $("#si-go", b), err = $("#si-err", b); go.disabled = true; err.textContent = "";
+      try { await PJ.limited(20000, () => S.api.signIn(email, $("#si-pw", b).value)); U.needSignIn = false; closeSheet(); render(); refreshMe(); PJ.syncNow({manual: true}); }
+      catch (ex) { go.disabled = false; err.textContent = /Invalid login/i.test(ex.message) ? "Wrong password." : ex.slow || /fetch|network/i.test(ex.message) ? "No internet, or the signal is too weak. Try again." : ex.message; } };
+  });
+}
+let sendPaint = null;
+PJ.onChange(() => { if (sendPaint) sendPaint(); });
+function sendSheet(title = "Send to the shop database") {
+  let going = false, tried = false;
+  openSheet(title, `<div id="snd"></div>`, b => {
+    const box = $("#snd", b);
+    const send = async () => {
+      going = tried = true; paint();
+      for (let i = 0; i < 6 && box.isConnected; i++) { const before = PJ.pendingCount(); await PJ.syncNow({manual: true}); const left = PJ.pendingCount();
+        if ((S.sync.state === "ok" && !left) || U.needSignIn || (navigator.onLine === false && left >= before)) break; }
+      going = false; if (box.isConnected) paint();
+    };
+    const paint = sendPaint = () => {
+      if (!box.isConnected) { sendPaint = null; return; }
+      const u = unsent(), done = !u.n && S.sync.state === "ok" && !going;
+      const html = `<div class="card" style="background:var(--surface-2)" role="status"><b style="font-size:17px">${going ? (u.n ? `Sending… ${u.n} left` : "Checking for updates…") : u.n ? `${u.text} to send` : "Everything is sent"}</b>
+          <div class="note" style="margin-top:4px">${S.sync.last ? `Last sent ${when(S.sync.last)}.` : "Not sent from this device yet."}</div></div>
+        ${U.needSignIn ? `<p class="note bad">Sign in again first. Nothing on this device is lost.</p>` : tried && !going && !done ? `<p class="note bad">Couldn't finish sending. ${u.n ? "What's left is still saved here." : ""} Move closer to the wifi or connect to a phone hotspot, then tap Send now again.</p>`
+          : `<p class="note">${done ? "You can close the app now." : "Keep the app open until this says everything is sent."}</p>`}
+        <button class="btn ${done ? "" : "primary"} block" id="snd-go" ${going ? "disabled" : ""}>${U.needSignIn ? "Sign in again" : going ? "Sending…" : done ? "Check again" : "Send now"}</button>`;
+      if (box.dataset.h === html) return; box.dataset.h = html; box.innerHTML = html;
+      $("#snd-go", box).onclick = () => U.needSignIn ? signInSheet() : send();
+    };
+    paint();
+  });
+}
+const storeDevices = () => PJ.list("setting").filter(r => r.data.type === "device").sort((a, b) => (a.data.name || "").localeCompare(b.data.name || ""));
+function devicesSheet() {
+  const mine = deviceCode();
+  openSheet("Store devices", `<div id="dv"></div>`, b => {
+    const box = $("#dv", b);
+    const save = async (code, name, store) => { await PJ.put("setting", {type: "device", code, name, store, by: S.member.name || S.member.email, at: new Date().toISOString()}, await PJ.deviceRecId(code)); };
+    const paint = () => { const L = storeDevices(); const here = L.some(r => r.data.code === mine);
+      box.innerHTML = `<p class="note" style="margin-top:-6px">A store device opens and sells without waiting for wifi. It sends in the background when the signal is good, and when someone taps Send now. Only you can change this list.</p>
+        ${L.length ? `<div class="list">${L.map(r => `<div class="li"><span class="grow"><span class="t ell" style="display:block">${esc(r.data.name)}${r.data.code === mine ? " (this device)" : ""}</span><span class="s num">${showCode(r.data.code)}</span></span>
+          <button class="btn ${r.data.store ? "primary" : ""}" role="switch" aria-checked="${!!r.data.store}" aria-label="Store device: ${esc(r.data.name)}" data-dvt="${r.id}" style="min-width:64px">${r.data.store ? "On" : "Off"}</button>
+          <button class="x" data-dvx="${r.id}" aria-label="Remove ${esc(r.data.name)}">${ic("x")}</button></div>`).join("")}</div>` : ""}
+        <div class="card" style="background:var(--surface-2);margin-top:12px"><b>Add a device</b><p class="note" style="margin:4px 0 10px">On that device, open More. The code is near the bottom.</p>
+          <div class="field"><label for="dv-c">Device code</label><input class="in-text num" id="dv-c" placeholder="ABC-234" autocapitalize="characters" autocomplete="off" maxlength="9"></div>
+          <div class="field"><label for="dv-n">Name</label><input class="in-text" id="dv-n" placeholder="Store tablet" maxlength="40"></div>
+          <div class="err" id="dv-err" role="alert"></div><button class="btn primary block" id="dv-add">Turn on Store device</button>
+          ${here ? "" : `<button class="btn block" id="dv-me" style="margin-top:8px">Use this device (${showCode(mine)})</button>`}</div>
+        <p class="note">On or off reaches the device the next time it has internet. Until a store device sends, your phone won't show its sales, and both could sell the same last item.</p>`;
+      $$("[data-dvt]", box).forEach(x => x.onclick = async () => { const d = PJ.get(x.dataset.dvt)?.data; if (d) { await save(d.code, d.name, !d.store); paint(); } });
+      $$("[data-dvx]", box).forEach(x => x.onclick = () => { const d = PJ.get(x.dataset.dvx)?.data; if (d) confirmSheet("Remove this device?", `${esc(d.name)} goes back to normal mode the next time it has internet. Its sales are kept.`, "Remove", async () => { await PJ.remove(x.dataset.dvx); devicesSheet(); }); });
+      if ($("#dv-me", box)) $("#dv-me", box).onclick = () => { $("#dv-c", box).value = showCode(mine); $("#dv-n", box).focus(); };
+      $("#dv-add", box).onclick = async () => { const code = $("#dv-c", box).value.toUpperCase().replace(/[^A-Z0-9]/g, ""), name = $("#dv-n", box).value.trim() || "Store device";
+        if (code.length !== 6 || [...code].some(c => !CODE_CHARS.includes(c))) return $("#dv-err", box).textContent = "Type the 6-character code exactly as the device shows it.";
+        await save(code, name, true); toast(code === mine ? "This is now a store device" : `${name} is on. It switches when it next has internet.`); paint(); };
+    };
+    paint();
+  });
 }
 
 function screen(D) {
@@ -954,8 +1085,8 @@ function adjustSheet(p) {
 // upload a photo to file storage when online; offline (or if storage isn't set up) it stays inside the record, and moves later
 let photoStoreOff = false;
 async function storePhoto(data) {
-  if (photoStoreOff || !navigator.onLine || !S.api?.uploadPhoto || !String(data).startsWith("data:")) return data;
-  try { const blob = await (await fetch(data)).blob(); return await S.api.uploadPhoto(blob); }
+  if (photoStoreOff || PJ.isStore() || !navigator.onLine || !S.api?.uploadPhoto || !String(data).startsWith("data:")) return data;
+  try { const blob = await (await fetch(data)).blob(); return await PJ.limited(20000, () => S.api.uploadPhoto(blob)); }
   catch (e) { if (/bucket|not found|policy|permission|403|404/i.test(e?.message || "")) photoStoreOff = true; return data; }
 }
 // owner phone: move photos still saved inside product records out to file storage, a few at a time
@@ -1173,17 +1304,18 @@ function moreScreen(D) {
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
     ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`)]) : ""}
     ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
+      `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
       <div class="sep"></div>
-      <div class="note">${n ? `<b class="warn">${n} change${n > 1 ? "s" : ""} waiting to send.</b> They'll go up automatically when there's internet.` : "Everything on this device is saved to the shop database."}
-      ${S.sync.last ? ` Last synced ${ftime(new Date(S.sync.last).toISOString())}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
-      <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} Sync now</button>
+      <div class="note">${n ? `<b class="warn">${unsent().text} waiting to send.</b> ${PJ.isStore() ? "Tap Send now at closing, on good wifi or a hotspot." : "They'll go up automatically when there's internet."}` : "Everything on this device is saved to the shop database."}
+      ${S.sync.last ? ` Last ${PJ.isStore() ? "sent" : "synced"} ${when(S.sync.last)}.` : ""}${S.sync.state === "err" ? `<br><span class="bad">${esc(S.sync.error)}</span>` : ""}</div>
+      <button class="btn block" data-act="sync" style="margin-top:10px">${ic("sync")} ${PJ.isStore() ? "Send now" : "Sync now"}</button>
       ${needChrome() ? `<a class="btn block" href="${chromeLink()}" style="margin-top:10px;border-color:var(--warn)">Printing needs Chrome · Open in Chrome</a>` : ""}
       <button class="btn block" id="m-printers" style="margin-top:10px">${ic("printer")} Printers on this device</button>
       <div class="lbl" style="margin:14px 0 6px">Look on this device</div>
       <div class="seg"><button class="chip" data-theme-set="dark" aria-pressed="${pref.get("theme", "dark") !== "light"}">Dark (shop)</button><button class="chip" data-theme-set="light" aria-pressed="${pref.get("theme", "dark") === "light"}">Light (daylight)</button></div>
-      <p class="note" style="text-align:center;margin:12px 0 0">Pickle Jar app v${VERSION} · works offline</p></div>`;
+      <p class="note" style="text-align:center;margin:12px 0 0">Pickle Jar app v${VERSION} · works offline<br>Device code <b class="num">${showCode(deviceCode())}</b> · Store device ${PJ.isStore() ? "on" : "off"}</p></div>`;
 }
 
 /* ---- sales history ---- */
@@ -1737,7 +1869,9 @@ function closingSheet(existing) {
       <div class="card" style="background:var(--surface-2)"><div class="totals">${Object.keys(cl.counted || {}).map(a => { const d = +(cl.diff || {})[a] || 0;
         return `<span class="muted">${ACCT_SHORT(a)}: counted ${peso(cl.counted[a])}${own ? ` vs ${peso((cl.expected || {})[a] || 0)} expected` : ""}</span>${own ? `<span class="amt ${d < 0 ? "bad" : d > 0 ? "warn" : "good"}">${d ? peso(d, true) : "✓"}</span>` : "<span></span>"}`; }).join("")}</div></div>
       ${cl.notes ? `<p class="note">${esc(cl.notes)}</p>` : ""}
+      ${PJ.isStore() && PJ.pendingCount() ? `<button class="btn primary block" id="cl-send" style="margin-top:10px">${ic("sync")} Send now (${unsent().text})</button>` : ""}
       ${own ? `<button class="btn danger block" id="cl-del" style="margin-top:10px">Delete this closing</button>` : ""}`, b => {
+      if ($("#cl-send", b)) $("#cl-send", b).onclick = () => sendSheet();
       if ($("#cl-del", b)) $("#cl-del", b).onclick = () => confirmSheet("Delete closing?", "Its over/short amounts come off the balances.", "Delete", async () => { await PJ.remove(cl.id); toast("Closing deleted"); }, true);
     });
   }
@@ -1751,7 +1885,7 @@ function closingSheet(existing) {
       if (!("Cash" in counted)) return $("#cl-err", b).textContent = "Count the cash drawer first.";
       const rec = await PJ.put("closing", {date: today(), at: new Date().toISOString(), counted, notes: $("#cl-n", b).value.trim(), by: S.member.name || S.member.email, byId: S.user.id});
       closeSheet(true);
-      if (!own) return toast("Closing saved — the owner will see the result");
+      if (!own) { toast("Closing saved — the owner will see the result"); if (PJ.isStore()) sendSheet("Closing saved. Send today's sales"); return; }
       const cl = PJ.derive().closings.find(x => x.id === rec.id); const t = Object.values(cl?.diff || {}).reduce((x, y) => x + y, 0);
       toast(t ? `${t < 0 ? "Short" : "Over"} by ${peso(Math.abs(t))}` : "Everything matches ✓", t < 0);
       closingSheet(cl);
@@ -1761,7 +1895,7 @@ function closingSheet(existing) {
 
 /* ---- team ---- */
 let team = null, teamErr = "";
-async function loadTeam() { try { team = await S.api.members(); teamErr = ""; } catch (e) { teamErr = navigator.onLine === false ? "Connect to the internet to manage your team." : e.message; } render(); }
+async function loadTeam() { try { team = await PJ.limited(15000, () => S.api.members()); teamErr = ""; } catch (e) { teamErr = navigator.onLine === false ? "Connect to the internet to manage your team." : e.message; } render(); }
 function teamScreen() {
   if (!team && !teamErr) { loadTeam(); return `${subHead("Team")}<div class="empty">Loading…</div>`; }
   const rows = (team || []).filter(m => m.role !== "removed" || true);
@@ -2041,7 +2175,7 @@ function bind(D) {
   $$("[data-act=new-product]").forEach(b => b.onclick = () => productForm(null));
   $$("[data-act=add-stock]").forEach(b => b.onclick = () => addStockSheet());
   bindLists();
-  const sb = $("#syncbtn"); if (sb) sb.onclick = () => { PJ.syncNow().then(() => { const n = PJ.pendingCount(); toast(S.sync.state === "ok" ? (n ? `${n} still waiting` : "All synced") : navigator.onLine === false ? "You're offline — changes are saved on this device" : "Couldn't sync: " + S.sync.error, S.sync.state === "err"); }); };
+  const sb = $("#syncbtn"); if (sb) sb.onclick = () => { if (U.needSignIn) return signInSheet(); if (PJ.isStore()) return sendSheet(); PJ.syncNow({manual: true}).then(() => { const n = PJ.pendingCount(); toast(S.sync.state === "ok" ? (n ? `${n} still waiting` : "All synced") : navigator.onLine === false ? "You're offline — changes are saved on this device" : "Couldn't sync: " + S.sync.error, S.sync.state === "err"); }); };
   const cb = $("#cartbar"); if (cb) cb.onclick = checkoutSheet;
   const cp = $("#cartpanel"); if (cp) { document.body.style.setProperty("--cart-h", cp.offsetHeight + "px");
     $$("[data-cpdec]", cp).forEach(x => x.onclick = () => { const k = +x.dataset.cpdec; if (--U.cart.items[k].qty <= 0) U.cart.items.splice(k, 1); saveCart(); buzz(); render(); });
@@ -2086,6 +2220,8 @@ function bind(D) {
   $$("[data-act=new-po]").forEach(b => b.onclick = () => stockInSheet());
   $$("[data-po]").forEach(b => b.onclick = () => { const pu = D.purchases.find(p => p.id === b.dataset.po); if (pu?.status === "draft") stockInSheet({draft: pu}); else purchaseSheet(pu); });
   $$("[data-act=sync]").forEach(b => b.onclick = () => $("#syncbtn").click());
+  $$("[data-act=signin]").forEach(b => b.onclick = signInSheet);
+  $$("[data-act=devices]").forEach(b => b.onclick = devicesSheet);
   $$("[data-act=backup]").forEach(b => b.onclick = () => { const blob = new Blob([PJ.backup()], {type: "application/json"}); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pickle-jar-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
   $$("[data-act=team-reload]").forEach(b => b.onclick = () => { team = null; teamErr = ""; render(); });
   $$("[data-role]").forEach(b => b.onclick = async () => { const [uid, role] = b.dataset.role.split(":"); b.disabled = true; try { await S.api.setRole(uid, role); toast(role === "staff" ? "Approved" : "Access removed"); } catch (e) { toast(e.message, true); } loadTeam(); });
