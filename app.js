@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.10.0";
+const VERSION = "3.10.1";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2129,7 +2129,7 @@ function printerSheet(warn) {
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("rv", "rawbt", c.rcVia, "RawBT app (recommended)")}${chip("rv", "direct", c.rcVia, "Straight from the app")}${chip("rv", "print", c.rcVia, "Print menu")}${chip("rv", "image", c.rcVia, "Picture")}</div>
       ${c.rcVia === "direct" ? conns("rc", c.rcConn) : ""}
       ${c.rcVia === "direct" || c.rcVia === "rawbt" ? `<div class="seg" style="margin-top:10px">${chip("ra", "1", c.rcAuto ? "1" : "0", "Print after every sale")}${chip("ra", "0", c.rcAuto ? "1" : "0", "Only when I tap Print")}</div>` : ""}
-      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, receipts print by themselves after each sale (or tap Print on any receipt). If RawBT isn't installed, Print opens its Play Store page. Do this setup on every phone that sells." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
+      <p class="note" style="margin:10px 0 0">${c.rcVia === "rawbt" ? "Uses the free RawBT app to talk to the printer. One-time setup: install RawBT from the Play Store, open it, tap the printer settings, pick Bluetooth, choose your POS-58, then press its Test button. After that, receipts print by themselves after each sale (or tap Print on any receipt). If RawBT isn't installed, Print opens its Play Store page. Do this setup on every phone that sells." : c.rcVia === "direct" ? "Pair the printer in the phone's Bluetooth settings first (PIN is usually 0000 or 1234), then tap Test and pick it from the list. The app reconnects to it by itself after that. Works in Chrome on Android or a PC." : c.rcVia === "print" ? "Opens the phone's print menu. The printer must be set up as a phone printer." : "Saves the receipt as a picture to share or print from another app."}</p>
       <div class="btns" style="margin-top:10px">${c.rcVia === "direct" && window.PJPrint?.connected("receipt") ? `<button class="btn" id="pr-rdis">Disconnect</button>` : ""}${c.rcVia === "direct" ? `<button class="btn" id="pr-rconn">Connect</button>` : ""}<button class="btn primary" id="pr-rtest">${ic("printer")} Test receipt</button></div></div>
     <div class="card" style="background:var(--surface-2);margin-top:12px"><div class="row"><b class="grow">Sticker printer (price tags)</b>${c.lbVia === "direct" ? st("label") : ""}</div>
       <div class="lbl" style="margin:10px 0 6px">How it prints</div><div class="seg">${chip("lv", "pdf", c.lbVia, "PDF for its app")}${chip("lv", "direct", c.lbVia, "Straight from the app")}${chip("lv", "image", c.lbVia, "Pictures for its app")}${chip("lv", "print", c.lbVia, "Print menu")}</div>
@@ -2153,7 +2153,7 @@ function printerSheet(warn) {
         else if (c.lbVia === "image") await PJPrint.tagImages([sample], c.look); else await PJPrint.printTags([sample], c.look, c.media);
       } catch (e) { prnError(e); } paint(); };
       if ($("#pr-lconn", box)) $("#pr-lconn", box).onclick = async () => { await connectLabel(prnCfg().lbConn); paint(); };
-      if ($("#pr-rconn", box)) $("#pr-rconn", box).onclick = async () => { try { const t = await PJPrint.connect("receipt", prnCfg().rcConn); toast("Connected: " + t.name); } catch (e) { prnError(e); } paint(); };
+      if ($("#pr-rconn", box)) $("#pr-rconn", box).onclick = async () => { try { await PJPrint.disconnect("receipt"); const t = await PJPrint.connect("receipt", prnCfg().rcConn); toast("Connected: " + t.name); } catch (e) { prnError(e); } paint(); };
       if ($("#pr-rdis", box)) $("#pr-rdis", box).onclick = async () => { await PJPrint.disconnect("receipt"); paint(); };
       if ($("#pr-ldis", box)) $("#pr-ldis", box).onclick = async () => { await PJPrint.disconnect("label"); paint(); };
     };
