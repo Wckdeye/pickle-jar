@@ -13,6 +13,13 @@ function noteRefused(r) {
   const list = [{id: r.id, kind: r.kind, what, deleted: !!r.deleted, at: new Date().toISOString()}, ...refusedList().filter(x => x.id !== r.id)].slice(0, 30);
   try { localStorage.setItem(REFUSED_KEY, JSON.stringify(list)); } catch {}
 }
+const dropRefused = ids => { const l = refusedList(), k = l.filter(x => !ids.has(x.id)); if (k.length !== l.length) try { localStorage.setItem(REFUSED_KEY, JSON.stringify(k)); } catch {} };
+// weak wifi: never wait for the internet longer than this. The request is cancelled and tried again later.
+function limited(ms, fn) {
+  const ac = new AbortController(); let t;
+  const p = Promise.resolve().then(() => fn(ac.signal)); p.catch(() => {});
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => { rej(Object.assign(new Error("The network is too slow right now."), {slow: true})); ac.abort(); }, ms); })]).finally(() => clearTimeout(t));
+}
 const r2 = n => Math.round((+n || 0) * 100) / 100;
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() :
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)));
@@ -52,8 +59,21 @@ function supabaseApi() {
   const C = window.PJ_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {auth: {persistSession: true, autoRefreshToken: true, storageKey: "pj-auth", detectSessionInUrl: true}});
   const chk = ({data, error}) => { if (error) throw error; return data; };
+  // Without a valid sign-in the library would quietly send with the public key and the database would refuse
+  // the changes, so stop here instead: they stay on the device and go out on a later try.
+  // One check at a time: on a dead signal each takes up to 25 seconds, and they would otherwise queue up behind each other.
+  let checking = null;
+  const getSession = () => checking || (checking = sb.auth.getSession().finally(() => { checking = null; }));
+  const signedIn = async () => {
+    const {data, error} = await getSession();
+    if (error && (/Retryable/.test(error.name || "") || !error.status || error.status >= 500)) throw new Error("Couldn't renew the sign-in: weak network.");
+    if (error || !data.session) throw Object.assign(new Error("Please sign in again."), {status: 401});
+  };
+  const run = async q => { const {data, error, status} = await q; if (error) { if (status === 401) throw Object.assign(new Error(error.message), {status: 401}); throw error; } return data; };
   return {
-    async session() { const {data, error} = await sb.auth.getSession(); if (error) throw error; return data.session; },
+    // the library rests for a minute after a failed sign-in renewal; a tap on Send now shouldn't have to wait for that
+    retrySignIn() { sb.auth.lastRefreshFailure = null; },
+    async session() { const {data, error} = await getSession(); if (error) throw error; return data.session; },
     onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
     async signIn(email, password) { return chk(await sb.auth.signInWithPassword({email, password})).session; },
     async signUp(email, password, name) {
@@ -62,7 +82,7 @@ function supabaseApi() {
     async resetPassword(email) { chk(await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); },
     async updatePassword(password) { chk(await sb.auth.updateUser({password})); },
     async signOut() { try { await sb.auth.signOut({scope: "local"}); } catch {} },
-    async me(uid) { return chk(await sb.from("members").select("*").eq("user_id", uid).maybeSingle()); },
+    async me(uid) { await signedIn(); return chk(await sb.from("members").select("*").eq("user_id", uid).maybeSingle()); },
     async members() { return chk(await sb.from("members").select("*").order("created_at")); },
     async setRole(uid, role) { chk(await sb.from("members").update({role}).eq("user_id", uid)); },
     // product photos go to file storage (bucket "photos"), so the shop data stays small; returns the photo's web address
@@ -71,11 +91,13 @@ function supabaseApi() {
       chk(await sb.storage.from("photos").upload(path, blob, {contentType: "image/jpeg", cacheControl: "31536000", upsert: false}));
       return sb.storage.from("photos").getPublicUrl(path).data.publicUrl;
     },
-    async push(rows) { return chk(await sb.from("records").upsert(rows, {onConflict: "id"}).select("id,updated_at")); },
-    async pull(since, limit) {
+    async push(rows, signal) { await signedIn(); return run(sb.from("records").upsert(rows, {onConflict: "id"}).select("id,updated_at").abortSignal(signal)); },
+    async have(ids, signal) { await signedIn(); return run(sb.from("records").select("id,data,deleted,updated_at").in("id", ids).abortSignal(signal)); },
+    async pull(since, limit, signal) {
+      await signedIn();
       let q = sb.from("records").select("id,kind,data,deleted,updated_at,updated_by").order("updated_at", {ascending: true}).order("id").limit(limit);
       if (since) q = q.gt("updated_at", since);
-      return chk(await q);
+      return run(q.abortSignal(signal));
     }
   };
 }
@@ -83,7 +105,7 @@ function supabaseApi() {
 /* ---------- the shop's records, in memory + on the phone ---------- */
 const S = {
   recs: new Map(), ver: 0, api: null, user: null, member: null,
-  sync: {state: "idle", pending: 0, last: 0, error: "", busy: false},
+  sync: {state: "idle", pending: 0, last: 0, error: "", busy: false, manual: false},
   listeners: new Set()
 };
 const emit = () => { S.ver++; derived = null; for (const f of S.listeners) try { f(); } catch (e) { console.error(e); } };
@@ -92,6 +114,7 @@ const onChange = f => S.listeners.add(f);
 async function loadLocal() {
   const all = await idb.all();
   S.recs = new Map(all.map(r => [r.id, r]));
+  S.sync.last = +(await idb.get("lastSync").catch(() => 0)) || 0;
   emit();
 }
 const get = id => { const r = S.recs.get(id); return r && !r.deleted ? r : null; };
@@ -121,31 +144,62 @@ async function remove(id) {
   S.recs.set(id, rec); await idb.putMany([rec]); emit(); kick();
 }
 
+/* ---------- store device: the owner picks which devices work offline first ----------
+   One "setting" record per device (its id is made from the device's code). The database only lets the owner write settings. */
+const deviceRecId = code => uuidFrom("device:" + code);
+const isStore = () => !!(S.devId && get(S.devId)?.data.store);
+
 /* ---------- sync: push my changes, pull everyone else's ---------- */
 let kickTimer = null, syncing = null;
 function kick(delay = 700) { clearTimeout(kickTimer); kickTimer = setTimeout(() => syncNow(), delay); }
 const pendingCount = () => { let n = 0; for (const r of S.recs.values()) if (r._dirty) n++; return n; };
 
-async function syncNow() {
+const SLOW = 25000;
+let pushSize = 200, pullSize = 1000, fails = 0, nextTry = 0;
+const rowOf = r => ({id: r.id, kind: r.kind, data: r.data, deleted: r.deleted});
+// same content, ignoring the fields the database fills in or takes out itself
+const SERVER_KEYS = new Set(["cost", "cogs", "freebieCost", "utangApproval", "utangBy", "utangAt", "reviewedBy", "reviewedAt"]);
+const canon = x => Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).filter(k => !SERVER_KEYS.has(k) && x[k] != null).sort().map(k => [k, canon(x[k])])) : x;
+const sameAs = (r, row) => !!r.deleted === !!row.deleted && JSON.stringify(canon(r.data)) === JSON.stringify(canon(row.data));
+
+// manual = a person tapped it; fresh = the internet just came back. Both try now, whatever happened before
+async function syncNow({manual, fresh} = {}) {
+  if (manual || fresh) S.api?.retrySignIn?.();
+  if (fresh) nextTry = 0;
+  if (manual) { nextTry = 0; if (syncing && !S.sync.manual) { S.sync.manual = true; emit(); } }
   if (syncing) return syncing;
   if (!S.api || !S.user) { S.sync.pending = pendingCount(); return; }
+  const store = isStore();
+  if (store && Date.now() < nextTry) return; // store device on a bad signal: tries further and further apart
+  const maxPush = store ? 25 : 200, maxPull = store ? 200 : 1000;
+  pushSize = Math.min(pushSize, maxPush); pullSize = Math.min(pullSize, maxPull);
+  const uid = S.user.id;
+  // if the person signs out while an answer is on its way, that answer must not be written to the cleared device
+  const wait = async fn => { const out = await limited(SLOW, fn); if (S.user?.id !== uid) throw new Error("Signed out."); return out; };
   syncing = (async () => {
-    S.sync.busy = true; emit();
+    S.sync.busy = true; S.sync.manual = !!manual; if (!store || manual) emit();
     try {
-      // 1) push
-      const dirty = [...S.recs.values()].filter(r => r._dirty);
-      for (let i = 0; i < dirty.length; i += 200) {
-        const chunk = dirty.slice(i, i + 200);
+      // 1) push, oldest first
+      const dirty = [...S.recs.values()].filter(r => r._dirty).sort((a, b) => (a.created_local || "").localeCompare(b.created_local || ""));
+      for (let i = 0; i < dirty.length;) {
+        const chunk = dirty.slice(i, i + pushSize); i += chunk.length;
         const sent = new Map(chunk.map(r => [r.id, r._v]));
         let res;
-        try { res = await S.api.push(chunk.map(r => ({id: r.id, kind: r.kind, data: r.data, deleted: r.deleted}))); }
+        try { res = await wait(sig => S.api.push(chunk.map(rowOf), sig)); }
         catch (e) {
+          if (e.slow) pushSize = Math.max(1, Math.floor(pushSize / 4));
           if (!isPermission(e)) throw e;
           // one record wasn't allowed (e.g. staff editing a product) — send one by one, drop the refused ones
           res = [];
           for (const r of chunk) {
-            try { res.push(...await S.api.push([{id: r.id, kind: r.kind, data: r.data, deleted: r.deleted}])); }
-            catch (e2) { if (!isPermission(e2)) throw e2; const cur = S.recs.get(r.id); if (cur) { cur._dirty = false; cur._refused = true; } noteRefused(r); await idb.set("cursor", null); }
+            try { res.push(...await wait(sig => S.api.push([rowOf(r)], sig))); }
+            catch (e2) {
+              if (!isPermission(e2)) throw e2;
+              // it may have arrived on an earlier try whose answer got lost on weak wifi: then it is saved, not refused
+              const row = S.api.have ? (await wait(sig => S.api.have([r.id], sig)))[0] : null;
+              if (row && sameAs(r, row)) { res.push({id: r.id, updated_at: row.updated_at}); continue; }
+              const cur = S.recs.get(r.id); if (cur) { cur._dirty = false; cur._refused = true; } noteRefused(r); await idb.set("cursor", null);
+            }
           }
         }
         const changed = [];
@@ -156,13 +210,16 @@ async function syncNow() {
           if (cur._v === sent.get(row.id)) cur._dirty = false;
           changed.push(cur);
         }
-        await idb.putMany(changed);
+        await idb.putMany(changed); dropRefused(new Set(changed.map(r => r.id)));
+        if (S.sync.manual && i < dirty.length) emit(); // the number left counts down while sending
       }
       // 2) pull (overlap 2 minutes so nothing committed slightly late is missed)
       let cursor = await idb.get("cursor");
       let since = cursor ? new Date(new Date(cursor).getTime() - 120000).toISOString() : null;
-      for (let page = 0; page < 200; page++) {
-        const rows = await S.api.pull(since, 1000);
+      for (let page = 0; page < 2000; page++) {
+        const size = pullSize; let rows;
+        try { rows = await wait(sig => S.api.pull(since, size, sig)); }
+        catch (e) { if (e.slow) pullSize = Math.max(10, Math.floor(pullSize / 4)); throw e; }
         if (!rows || !rows.length) break;
         const changed = [];
         for (const row of rows) {
@@ -175,24 +232,26 @@ async function syncNow() {
         }
         if (changed.length) await idb.putMany(changed);
         const last = rows[rows.length - 1].updated_at;
-        if (!cursor || last > cursor) cursor = last;
+        if (!cursor || last > cursor) { cursor = last; await idb.set("cursor", cursor); } // kept page by page, so a cut-off download carries on from here
         since = last;
-        if (rows.length < 1000) break;
+        if (rows.length < size) break;
       }
-      if (cursor) await idb.set("cursor", cursor);
-      S.sync.state = "ok"; S.sync.error = ""; S.sync.last = Date.now();
+      S.sync.state = "ok"; S.sync.error = ""; S.sync.last = Date.now(); fails = 0; nextTry = 0;
+      pushSize = Math.min(maxPush, pushSize * 2); pullSize = Math.min(maxPull, pullSize * 2); // a full round worked: try bigger batches next time
+      await idb.set("lastSync", S.sync.last);
     } catch (e) {
       S.sync.state = navigator.onLine === false || isNetwork(e) ? "offline" : "err";
       S.sync.error = e && e.message ? e.message : String(e);
+      nextTry = Date.now() + Math.min(300000, 20000 * 2 ** fails++);
       if (isAuth(e) && S.onAuthLost) S.onAuthLost();
     } finally {
-      S.sync.busy = false; S.sync.pending = pendingCount(); syncing = null; emit();
+      S.sync.busy = false; S.sync.manual = false; S.sync.pending = pendingCount(); syncing = null; emit();
     }
   })();
   return syncing;
 }
-const isPermission = e => e && (e.code === "42501" || /row-level security|permission denied/i.test(e.message || ""));
-const isNetwork = e => e && (e.name === "TypeError" || /fetch|network|Failed to fetch|Load failed/i.test(e.message || ""));
+const isPermission = e => e && e.status !== 401 && (e.code === "42501" || /row-level security|permission denied/i.test(e.message || ""));
+const isNetwork = e => e && (e.slow || e.name === "TypeError" || /fetch|network|Failed to fetch|Load failed/i.test(e.message || ""));
 const isAuth = e => e && (e.status === 401 || e.code === "PGRST301" || /JWT|not authenticated/i.test(e.message || ""));
 
 /* ---------- shop math (recomputed whenever records change) ---------- */
@@ -561,6 +620,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, kick, pendingCount, onChange, derive, report, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, CASH_TYPES, EXCHANGE};
 })();
