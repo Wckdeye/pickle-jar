@@ -30,6 +30,15 @@ async function uuidFrom(text) { // same text always gives the same id (used so r
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 const SETTINGS_ID = "00000000-0000-4000-8000-0000000000a1";
+// consigned items: typed into a sale by name and price, never in stock. The shop always keeps this percent of the price; the rest is owed to the item's owner.
+const CONSIGN_CUT = 10;
+const consignShare = price => r2(r2(price) - r2(r2(price) * CONSIGN_CUT / 100));
+// how much of a line's price the customer really paid: a discount is spread over the shop's own items only, never a consigned one
+function paidRatio(s, it) {
+  if (!s || it?.consign) return 1;
+  let own = 0, cons = 0; for (const i of s.items || []) if (i.consign) cons += i.qty * i.price; else own += i.qty * i.price;
+  return own ? ((+s.total || 0) - cons) / own : 1;
+}
 const custKey = s => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 
 /* ---------- phone storage (IndexedDB) ---------- */
@@ -290,7 +299,7 @@ function derive() {
   const mv = (pid, m) => { if (!moves.has(pid)) moves.set(pid, []); moves.get(pid).push(m); };
   const partsOf = it => it.parts || (isKit(P.get(it.pid)) ? P.get(it.pid).bundle : null);
   // move an item (or each piece of a kit) in or out of stock
-  const take = (it, sign, m) => { const parts = partsOf(it);
+  const take = (it, sign, m) => { if (it.consign) return; const parts = partsOf(it);
     if (parts) for (const b of parts) { const q = sign * it.qty * (+b.qty || 1); add(b.pid, b.v, q); mv(b.pid, {...m, qty: q, v: b.v || "", what: m.what + " (kit)"}); }
     else { add(it.pid, it.v, sign * it.qty); mv(it.pid, {...m, qty: sign * it.qty, v: it.v || ""}); } };
 
@@ -321,7 +330,7 @@ function derive() {
     if (!retBySale.has(rt.saleId)) retBySale.set(rt.saleId, []); retBySale.get(rt.saleId).push(rt);
     const s = SALE.get(rt.saleId); rt.costBack = 0;
     for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || ""));
-      const full = {...it, parts: si?.parts}; rt.costBack = r2(rt.costBack + it.qty * (+si?.cost || 0));
+      if (si?.consign) continue; const full = {...it, parts: si?.parts}; rt.costBack = r2(rt.costBack + it.qty * (+si?.cost || 0));
       if (rt.restock) take(full, 1, {date: rt.date, sub: "#" + s.no, kind: "return", ref: rt.id, what: "Returned" + (s.customer ? " — " + s.customer : "")}); }
   }
   for (const arr of moves.values()) arr.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -356,15 +365,15 @@ function derive() {
 
   const expenses = list("expense").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
 
-  // consignment: the shop holds other people's items; "cost" on those products is what the owner gets per piece sold
+  // consignment: sale lines typed in as someone else's item; that person is owed the price less the shop's cut
   const payouts = list("payout").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const K = new Map();
-  const cons = name => { const k = custKey(name) || "(no name)"; if (!K.has(k)) K.set(k, {key: k, name: String(name || "No name").trim(), products: [], onHand: 0, sold: 0, sales: 0, earned: 0, paid: 0, payouts: [], lines: []}); return K.get(k); };
-  for (const p of products) if (p.consign) { const c = cons(p.consignor); c.products.push(p); c.onHand += Math.max(0, stockOf(p.id)); }
+  const cons = name => { const nm = String(name || "").trim(), k = custKey(nm) || "-"; if (!K.has(k)) K.set(k, {key: k, name: nm, sold: 0, sales: 0, earned: 0, paid: 0, payouts: [], lines: []}); return K.get(k); };
   for (const s of sales) for (const it of s.items || []) {
-    const p = P.get(it.pid); if (!p || !p.consign) continue; const c = cons(p.consignor); const q = it.qty - returnedQty(s.id, it.pid, it.v); if (q <= 0) continue;
-    c.sold += q; c.sales = r2(c.sales + q * it.price); c.earned = r2(c.earned + q * (+it.cost || 0));
-    c.lines.push({date: s.date, no: s.no, name: it.name, v: it.v, qty: q, price: +it.price, owe: r2(q * (+it.cost || 0)), sale: s.id});
+    if (!it.consign) continue; const q = it.qty - returnedQty(s.id, it.pid, it.v); if (q <= 0) continue;
+    const c = cons(it.consignor), owe = r2(q * consignShare(it.price));
+    c.sold += q; c.sales = r2(c.sales + q * it.price); c.earned = r2(c.earned + owe);
+    c.lines.push({date: s.date, no: s.no, name: it.name, pid: it.pid, qty: q, price: +it.price, owe, sale: s.id});
   }
   for (const po of payouts) { const c = cons(po.consignor); c.payouts.push(po); c.paid = r2(c.paid + (+po.amount || 0)); }
   for (const c of K.values()) { c.due = r2(c.earned - c.paid); c.lines.sort((a, b) => (b.date || "").localeCompare(a.date || "")); }
@@ -422,9 +431,8 @@ function derive() {
   const sumG = g => r2(ledger.filter(m => m.group === g).reduce((t, m) => t + m.amt, 0));
   const capital = {in: sumG("capital"), draws: -sumG("draw"), buildout: -sumG("buildout"), stock: -sumG("stock") - sumG("stockpay"), overshort: sumG("overshort"), hasOpening: cashEntries.some(c => c.type === "opening") || ACCTS.every(a => checks.some(c => a in (c.counted || {})))};
 
-  let units = 0, valueCost = 0, valueRetail = 0, cUnits = 0, cRetail = 0, fUnits = 0, fCost = 0;
+  let units = 0, valueCost = 0, valueRetail = 0, fUnits = 0, fCost = 0;
   for (const p of products) { if (isKit(p)) continue; const q = stockOf(p.id); if (q > 0) {
-    if (p.consign) { cUnits += q; cRetail += q * (+p.price || 0); continue; }
     if (p.freebie) { fUnits += q; fCost += q * (+p.cost || 0); continue; }
     units += q; valueCost += q * (+p.cost || 0); valueRetail += q * (+p.price || 0); } }
 
@@ -433,7 +441,7 @@ function derive() {
     ledger, balances, cashTotal, capital, cashEntries, closings, checks, commission, day1: sales.reduce((m, s) => s.date && s.date < m ? s.date : m, today()),
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
-    utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
+    utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), fUnits, fCost: r2(fCost)}};
   return derived;
 }
 
@@ -475,12 +483,12 @@ function fifo(P, isKit, purchases, adjusts, sales, returns, SALE) {
   };
   const used = new Map(); // "saleId|items|i" -> [{pid, per, chunks}]
   const lineCost = (sale, list, i, it) => {
+    if (it.consign) return (+it.qty || 0) * consignShare(it.price); // not from stock: what the item's owner gets
     const p = P.get(it.pid); const parts = it.parts || (isKit(p) ? p.bundle : null);
     const pieces = parts ? parts.map(b => ({pid: b.pid, v: b.v || "", per: +b.qty || 1})) : [{pid: it.pid, v: it.v || "", per: 1}];
     let total = 0; const rec = [];
     for (const pc of pieces) {
-      const q = pc.per * (+it.qty || 0); const pp = P.get(pc.pid);
-      if (pp?.consign) { total += q * (+pcost.get(pc.pid)?.cost || 0); continue; } // consignment: what the owner gets per piece
+      const q = pc.per * (+it.qty || 0);
       const ch = take(pc.pid, pc.v, q); rec.push({...pc, chunks: ch}); total += ch.reduce((t, c) => t + c.n * c.unit, 0);
     }
     used.set(sale.id + "|" + list + "|" + i, rec);
@@ -506,7 +514,7 @@ function fifo(P, isKit, purchases, adjusts, sales, returns, SALE) {
       rt.costBack = r2(back$); }
   }
   // product cost = what the pieces still on the shelf cost (oldest first); no stock left = latest cost
-  for (const [pid, arr] of lots) { const p = P.get(pid); if (!p || p.consign) continue;
+  for (const [pid, arr] of lots) { const p = P.get(pid); if (!p) continue;
     let q = 0, val = 0; for (const l of arr) if (l.left > 0) { q += l.left; val += l.left * (l.unit ?? fallback(pid)); }
     p.cost = q > 0 ? val / q : r2(fallback(pid)); p.nextCost = r2((arr.find(l => l.left > 0)?.unit) ?? fallback(pid)); }
   for (const [pid, arr] of lots) for (const l of arr) l.cost = r2(l.unit ?? fallback(pid));
@@ -516,7 +524,8 @@ function fifo(P, isKit, purchases, adjusts, sales, returns, SALE) {
 /* report for a date range [from, to] inclusive (YYYY-MM-DD) */
 function report(from, to) {
   const d = derive(); const inR = x => (!from || x >= from) && (!to || x <= to);
-  const r = {sales: 0, count: 0, units: 0, cogs: 0, freebies: 0, discounts: 0, expenses: 0, credit: 0, collected: 0, byMethod: {}, byProduct: new Map(), expByCat: {}};
+  const lineKey = it => it.consign ? "consigned:" + custKey(it.name) : it.pid;
+  const r = {sales: 0, consign: 0, consignSales: 0, count: 0, units: 0, cogs: 0, freebies: 0, discounts: 0, expenses: 0, credit: 0, collected: 0, byMethod: {}, byProduct: new Map(), expByCat: {}};
   for (const s of d.sales) if (inR(s.date)) {
     r.count++; r.sales += +s.total || 0; r.cogs += +s.cogs || 0; r.freebies += +s.freebieCost || 0; r.discounts += +s.disc || 0;
     r.credit += Math.max(0, (s.total || 0) - (s.paid || 0));
@@ -527,19 +536,23 @@ function report(from, to) {
     if (dep > 0 && s.depMethod !== EXCHANGE) { const m = s.depMethod || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + dep; }
     for (const it of s.items || []) {
       r.units += +it.qty;
-      const k = it.pid; const e = r.byProduct.get(k) || {pid: it.pid, name: it.name, qty: 0, sales: 0, profit: 0};
+      if (it.consign) { r.consign += it.qty * consignShare(it.price); r.consignSales += it.qty * it.price; }
+      const k = lineKey(it); const e = r.byProduct.get(k) || {pid: it.pid, name: it.name, qty: 0, sales: 0, profit: 0};
       e.qty += +it.qty; e.sales += it.qty * it.price; e.profit += it.qty * (it.price - (it.cost || 0)); r.byProduct.set(k, e);
     }
   }
   for (const rt of d.returns) if (inR(rt.date)) {
     r.returns = (r.returns || 0) + (+rt.value || 0); r.sales -= +rt.value || 0; if (rt.restock) r.cogs -= rt.costBack || 0;
     if (ACCTS.includes(rt.method) && +rt.refund > 0) r.byMethod[rt.method] = (r.byMethod[rt.method] || 0) - rt.refund;
-    const sale = d.allSales.find(x => x.id === rt.saleId); const sub = (sale?.items || []).reduce((t, i) => t + i.qty * i.price, 0) || 1; const ratio = sale ? (+sale.total || 0) / sub : 1;
-    for (const it of rt.items || []) { const e = r.byProduct.get(it.pid); if (!e) continue; const si = (sale?.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || ""));
+    const sale = d.allSales.find(x => x.id === rt.saleId);
+    for (const it of rt.items || []) { const si = (sale?.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); const ratio = paidRatio(sale, si);
+      if (si?.consign) { const back = it.qty * consignShare(si.price); r.consign -= back; r.cogs -= back; r.consignSales -= it.qty * si.price; } // refunded: its owner is no longer owed, restocked or not
+      const e = r.byProduct.get(si ? lineKey(si) : it.pid); if (!e) continue;
       r.units -= +it.qty; e.qty -= +it.qty; e.sales -= it.qty * it.price * ratio; e.profit -= it.qty * (it.price * ratio - (+si?.cost || 0)); }
   }
   for (const p of d.payments) if (inR(p.date)) { r.collected += +p.amount || 0; const m = p.method || "Cash"; r.byMethod[m] = (r.byMethod[m] || 0) + +p.amount; }
   for (const e of d.expenses) if (inR(e.date)) { r.expenses += +e.amount || 0; r.expByCat[e.category || "Other"] = (r.expByCat[e.category || "Other"] || 0) + +e.amount; }
+  r.consign = r2(r.consign); r.consignSales = r2(r.consignSales);
   r.gross = r2(r.sales - r.cogs - r.freebies);
   r.net = r2(r.gross - r.expenses);
   r.margin = r.sales ? r.gross / r.sales * 100 : 0;
@@ -647,5 +660,5 @@ function backup() {
 }
 
 window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, profit, period, landed,
-  importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
+  importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
