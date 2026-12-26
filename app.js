@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.12.0";
+const VERSION = "3.13.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -304,7 +304,7 @@ function render() {
   if (!booted) return;
   if (!S.user) return authScreen("in", U.authMsg || "");
   if (!["owner", "staff"].includes(S.member?.role)) return pendingScreen();
-  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash"].includes(U.sub)) U.sub = null;
+  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash", "profit", "attendance"].includes(U.sub)) U.sub = null;
   const D = PJ.derive();
   const tabs = [["home", "Home", "home"], ["stock", "Stock", "box"], ["sell", "Sell", "cart"], ["utang", "Utang", "hand"], ["more", "More", "more"]];
   const cartN = U.cart.items.reduce((t, i) => t + i.qty, 0);
@@ -423,6 +423,8 @@ function screen(D) {
   if (U.sub === "preorders") return preordersScreen(D);
   if (U.sub === "count") return countScreen(D);
   if (U.sub === "cash") return cashScreen(D);
+  if (U.sub === "profit") return profitScreen(D);
+  if (U.sub === "attendance") return attendanceScreen(D);
   if (U.sub === "tags") return tagsScreen(D);
   if (U.tab === "sell") return sellScreen(D);
   if (U.tab === "stock") return stockScreen(D);
@@ -462,6 +464,8 @@ function needsYou(D) {
   const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.checks.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
   if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Cash drawer short this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
   const arrived = D.preorders.filter(p => p.status === "arrived"); if (arrived.length) A.push({n: arrived.length, cls: "ok", t: "Pre-orders ready for pickup", s: arrived.map(p => p.customer).join(", "), go: "preorders"});
+  { const h = PJ.period(today(), 1), pr = h.n > 0 && PJ.period(today(new Date(Date.now() - 3 * 864e5))).n === h.n ? PJ.profit(h.from, h.to) : null; // shown for the first 3 days after a period ends
+    if (pr?.count) A.push({n: "%", cls: "ok", t: `Report ready: ${halfLabel(h)}`, s: `Net profit ${peso(pr.net)}${pr.rate ? ` · commission ${peso(pr.commission)}` : ""}`, act: "last-report"}); }
   const low = D.products.filter(p => !D.isKit(p) && D.stockOf(p.id) <= (+p.low || 0)); if (low.length) A.push({n: low.length, t: "Items running low", s: low.slice(0, 4).map(p => pname(p)).join(", ") + (low.length > 4 ? "…" : ""), stockf: "low"});
   if (D.consignDue > 0) A.push({n: "₱", t: `${peso(D.consignDue)} owed to consignors`, s: D.consignors.filter(c => c.due > 0).map(c => c.name).join(", "), go: "consign"});
   if (!D.capital.hasOpening) A.push({n: "!", t: "Set your starting cash balances", s: "So the end-of-day count lines up", go: "cash"});
@@ -485,6 +489,8 @@ function ownerHome(D) {
   <button class="quick" data-go="cash"><span><span class="eyebrow">Cash on hand</span><span class="num" style="display:block;font-size:22px;font-weight:700">${peso(D.cashTotal)}</span>
     <span class="note">${PJ.ACCTS.filter(a => D.balances[a]).map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(" · ") || "No balances yet"}</span></span>
     ${closedToday ? `<span class="badge ok">Closed today</span>` : `<span class="btn" data-act="close-day" style="min-height:40px">Close day</span>`}</button>
+  ${(() => { const h = PJ.period(today()), pr = PJ.profit(h.from, today()); return `<button class="quick" data-go="profit"><span><span class="eyebrow">Net profit · ${halfLabel(h)}</span><span class="num ${pr.net < 0 ? "bad" : ""}" style="display:block;font-size:22px;font-weight:700">${peso(pr.net)}</span>
+    <span class="note">${pr.rate ? `Commission so far ${peso(pr.commission)}` : "15-day report"}</span></span>${ic("chev")}</button>`; })()}
   <div class="two"><button class="quick" data-tab="utang"><span><span class="eyebrow">Utang owed</span><span class="num warn" style="display:block;font-size:18px;font-weight:700">${peso(D.utang)}</span></span></button>
     <button class="quick" data-tab="stock"><span><span class="eyebrow">Stock at cost</span><span class="num" style="display:block;font-size:18px;font-weight:700">${peso(Math.round(D.inv.valueCost))}</span></span></button></div>
   ${r.top.length ? `<section class="card"><div class="section-h"><h2>Best sellers</h2></div><div class="list">
@@ -1307,9 +1313,9 @@ function moreScreen(D) {
     ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — counts right away"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Stock in history", `${D.purchases.filter(p => p.status === "received").length} deliveries · cost per batch (FIFO)`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
-    ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`), act("collect", "hand", "Collect cash", "Take cash from the drawer, leave some for change"), act("count-cash", "receipt", "Count cash", "Check the drawer against the app")])
+    ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`), item("profit", "receipt", "Profit report", "Cost, profit and commission every 15 days"), act("collect", "hand", "Collect cash", "Take cash from the drawer, leave some for change"), act("count-cash", "receipt", "Count cash", "Check the drawer against the app")])
       : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it")])}
-    ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
+    ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("attendance", "home", "Attendance", "Days and hours every 15 days"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
@@ -1958,6 +1964,65 @@ function closingSheet(existing) {
   });
 }
 
+/* ---- profit report (owner) ---- */
+const dm = d => `${MONTHS[+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+const halfLabel = h => `${dm(h.from)} – ${h.from.slice(0, 7) === h.to.slice(0, 7) ? +h.to.slice(8) : dm(h.to)}`;
+const allPeriods = () => { const n = PJ.period(today()).n; return Array.from({length: Math.min(n, 24)}, (_, k) => ({...PJ.period(today(), k), k})); };
+const halfNav = (h, k, attr) => `<div class="row"><button class="x" data-${attr}="1" aria-label="Previous 15 days" ${h.n <= 1 ? "disabled" : ""}>${ic("back")}</button><div class="grow" style="text-align:center"><b>${halfLabel(h)}, ${h.to.slice(0, 4)}</b><div class="muted" style="font-size:13px">${k ? "Complete" : "So far"}</div></div><button class="x" data-${attr}="-1" aria-label="Next 15 days" ${k ? "" : "disabled"}>${ic("chev")}</button></div>`;
+function profitRange() { if (U.prAll) return {from: PJ.derive().day1, to: today(), name: `To date (from ${dm(PJ.derive().day1)})`}; const h = PJ.period(today(), U.prK || 0); return {...h, name: `${halfLabel(h)}, ${h.to.slice(0, 4)}${U.prK ? "" : " (so far)"}`}; }
+const profitLines = r => [["Sales", r.sales], ["Cost of items sold", -r.cogs], ...(r.freebies ? [["Freebies given (cost)", -r.freebies]] : []), ["Gross profit", r.gross, 1],
+  ...Object.entries(r.expByCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, -v]), ...(r.expenses ? [] : [["Expenses", 0]]), ["Net profit", r.net, 1]];
+function profitScreen(D) {
+  const {from, to} = profitRange(), r = PJ.profit(from, to);
+  const warn = [r.count && !r.expenses ? "No expenses are recorded for this period. If you paid rent, pay or bills, add them under Money › Expenses first, or the profit and commission come out too high." : "",
+    r.noCost ? `${r.noCost} item${r.noCost > 1 ? "s" : ""} sold with no cost entered, so the profit looks higher than it is.` : "",
+    r.unpaid ? `${peso(r.unpaid)} of these sales is still unpaid utang. It counts as profit already.` : "",
+    r.overshort ? `Cash drawer ${r.overshort < 0 ? "short" : "over"} ${peso(Math.abs(r.overshort))} in this period. It isn't in the profit.` : "",
+    D.expenses.some(e => e.date < D.day1) ? `${peso(D.expenses.filter(e => e.date < D.day1).reduce((t, e) => t + +e.amount, 0))} of expenses are dated before the first sale, so they aren't in any report.` : ""].filter(Boolean);
+  const rows = allPeriods().map(h => ({h, r: PJ.profit(h.from, h.to)}));
+  return `${subHead("Profit report", `<button class="btn" data-act="share-profit">${ic("share")} Share</button>`)}
+    <div class="seg"><button class="chip" data-prall="" aria-pressed="${!U.prAll}">Every 15 days</button><button class="chip" data-prall="1" aria-pressed="${!!U.prAll}">To date</button></div>
+    ${U.prAll ? `<p class="note" style="margin:0">From the first sale, ${dm(D.day1)}, ${D.day1.slice(0, 4)}, up to today</p>` : halfNav(PJ.period(today(), U.prK || 0), U.prK || 0, "prk")}
+    <section class="hero"><div class="eyebrow">Net profit</div><div class="big ${r.net < 0 ? "bad" : ""}">${peso(r.net)}</div>
+      <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}</div></section>
+    <section class="card"><div class="totals">${profitLines(r).map(([l, v, b]) => b ? `<b>${esc(l)}</b><b class="amt ${v < 0 ? "bad" : ""}">${peso(v)}</b>` : `<span class="muted">${esc(l)}</span><span class="amt">${peso(v)}</span>`).join("")}
+      <span class="muted">Commission (${r.rate}% of net) <button class="link" data-act="set-rate">${r.rate ? "Change" : "Set %"}</button></span><span class="amt gold">${peso(r.commission)}</span>
+      <b>Left after commission</b><b class="amt ${r.after < 0 ? "bad" : ""}">${peso(r.after)}</b></div></section>
+    ${warn.map(w => `<p class="note" style="margin:0"><b class="warn">Check:</b> ${w}</p>`).join("")}
+    <section class="card"><div class="section-h"><h2>Every 15 days</h2></div><div class="list">${rows.map(({h, r}) => `<button class="li" data-prgo="${h.k}" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${halfLabel(h)}${h.k ? "" : " · so far"}</span><span class="s" style="display:block">Sales ${peso(r.sales)} · cost ${peso(r2(r.cogs + r.freebies))} · expenses ${peso(r.expenses)}</span></span><span style="text-align:right"><span class="amt ${r.net < 0 ? "bad" : "good"}" style="display:block">${peso(r.net)}</span>${r.rate ? `<span class="s">comm. ${peso(r.commission)}</span>` : ""}</span></button>`).join("")}</div></section>
+    <p class="note" style="margin:0">Net profit = sales, minus what the sold items cost you, minus freebies and expenses. Buying stock, equipment and owner draws aren't expenses here. A return counts on the day it came back. Every period is 15 days, counted from the first sale on ${dm(D.day1)}.</p>`;
+}
+function shareProfit() {
+  const g = profitRange(), r = PJ.profit(g.from, g.to), D = PJ.derive();
+  shareText(`${D.settings.shopName} — profit report\n${g.name}\n\n${profitLines(r).map(([l, v]) => `${l}: ${peso(v)}`).join("\n")}\nCommission (${r.rate}%): ${peso(r.commission)}\nLeft after commission: ${peso(r.after)}`, "Profit report");
+}
+function rateSheet() {
+  openSheet("Commission", `<p class="note" style="margin-top:-6px">Percent of net profit. It applies to every period in the report, past ones too. A period with a loss gives ₱0. Staff can't see this.</p>
+    <div class="field"><label for="cr-p">Commission (%)</label><input class="in-text num" id="cr-p" inputmode="decimal" value="${PJ.derive().commission || ""}" placeholder="e.g. 10"></div>
+    <div class="err" id="cr-e"></div><button class="btn primary block" id="cr-s">Save</button>`, b => {
+    $("#cr-s", b).onclick = async () => { const v = num($("#cr-p", b).value); if (v < 0 || v > 100) return $("#cr-e", b).textContent = "Enter a number from 0 to 100.";
+      await PJ.put("cash", {type: "commission", rate: v, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await PJ.uuidFrom("commission-rate")); closeSheet(); toast("Commission saved"); };
+  });
+}
+
+/* ---- attendance (owner): read from the sales, returns, counts and closings each person already saves with their name and time ---- */
+const hrs = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`; };
+function attendance(from, to) { // one row per person per day
+  const D = PJ.derive(), days = new Map();
+  for (const x of [...D.allSales, ...D.returns, ...D.closings, ...D.counts]) { const d = x.date || ""; if (!x.at || d < from || d > to || !byOther(x)) continue;
+    const k = x.byId + "|" + d, t = Date.parse(x.at), r = days.get(k); if (!r) days.set(k, {byId: x.byId, by: x.by, date: d, first: t, last: t}); else { r.first = Math.min(r.first, t); r.last = Math.max(r.last, t); } }
+  return [...days.values()].map(r => ({...r, hours: (r.last - r.first) / 36e5})).sort((a, b) => b.date.localeCompare(a.date) || a.by.localeCompare(b.by));
+}
+function attendanceScreen() {
+  const k = U.atK || 0, h = PJ.period(today(), k), rows = attendance(h.from, h.to), people = new Map();
+  for (const r of rows) { const p = people.get(r.byId) || {by: r.by, days: 0, hours: 0}; p.days++; p.hours += r.hours; people.set(r.byId, p); }
+  return `${subHead("Attendance")}${halfNav(h, k, "atk")}
+    ${people.size ? `<section class="card"><div class="list">${[...people.values()].map(p => `<div class="li"><span class="thumb">${esc(initials(p.by))}</span><span class="grow"><span class="t" style="display:block">${esc(p.by)}</span><span class="s">about ${hrs(p.hours)} between first and last entries</span></span><span class="amt">${p.days} day${p.days > 1 ? "s" : ""}</span></div>`).join("")}</div></section>
+    <section class="card"><div class="list">${rows.map(r => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${fdate(r.date)} · ${esc(r.by)}</span><span class="s">${r.first === r.last ? `One entry, ${ftime(r.first)}` : `First ${ftime(r.first)} · last ${ftime(r.last)}`}</span></span><span class="amt">${r.hours ? hrs(r.hours) : "—"}</span></div>`).join("")}</div></section>`
+      : `<div class="empty">No staff activity in these 15 days.</div>`}
+    <p class="note" style="margin:0">Based on the first and last sale, return, count or closing each person saved that day. Someone who arrives early shows from their first entry, and a day with no entries doesn't show. Don't cut pay from this alone, and let staff know you check it.</p>`;
+}
+
 /* ---- team ---- */
 let team = null, teamErr = "";
 async function loadTeam() { try { team = await PJ.limited(15000, () => S.api.members()); teamErr = ""; } catch (e) { teamErr = navigator.onLine === false ? "Connect to the internet to manage your team." : e.message; } render(); }
@@ -2260,6 +2325,13 @@ function bind(D) {
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "light" ? "#F4EFE4" : "#0A0907"; render(); });
   $$("[data-act=new-cash]").forEach(b => b.onclick = () => cashEntrySheet(null));
   $$("[data-act=opening]").forEach(b => b.onclick = () => openingSheet());
+  $$("[data-atk]").forEach(b => b.onclick = () => { U.atK = Math.max(0, (U.atK || 0) + +b.dataset.atk); render(); });
+  $$("[data-prk]").forEach(b => b.onclick = () => { U.prK = Math.max(0, (U.prK || 0) + +b.dataset.prk); render(); });
+  $$("[data-prgo]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = +b.dataset.prgo; render(); window.scrollTo(0, 0); });
+  $$("[data-prall]").forEach(b => b.onclick = () => { U.prAll = !!b.dataset.prall; render(); });
+  $$("[data-act=share-profit]").forEach(b => b.onclick = shareProfit);
+  $$("[data-act=set-rate]").forEach(b => b.onclick = rateSheet);
+  $$("[data-act=last-report]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = 1; U.sub = "profit"; render(); });
   $$("[data-act=count-cash]").forEach(b => b.onclick = () => countCashSheet());
   $$("[data-act=collect]").forEach(b => b.onclick = () => collectSheet());
   $$("[data-act=all-checks]").forEach(b => b.onclick = () => { U.allChecks = !U.allChecks; render(); });

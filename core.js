@@ -376,6 +376,8 @@ function derive() {
 
   // ---- cash ledger: every peso in or out, per account, with a time so closings can be checked ----
   const cashEntries = list("cash").map(r => ({id: r.id, ...r.data}));
+  // the commission rate sits with the cash records because staff devices never receive those
+  const commission = +cashEntries.find(c => c.type === "commission")?.rate || 0;
   const tOf = x => { const t = x.at ? Date.parse(x.at) : Date.parse((x.date || "1970-01-01") + "T12:00:00"); return isFinite(t) ? t : 0; };
   const ledger = [];
   const acct = m => MONEY.includes(m) ? m : "Cash";
@@ -428,7 +430,7 @@ function derive() {
 
   const counts = list("count").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
   derived = {settings, counts, lots, products, P, isKit, stockOf, moves, purchases, adjusts, sales, allSales, returns, retBySale, returnedQty, payments, customers, saleLeft, expenses,
-    ledger, balances, cashTotal, capital, cashEntries, closings, checks,
+    ledger, balances, cashTotal, capital, cashEntries, closings, checks, commission, day1: sales.reduce((m, s) => s.date && s.date < m ? s.date : m, today()),
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
     utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
@@ -546,6 +548,23 @@ function report(from, to) {
   return r;
 }
 
+/* 15-day periods counted from the shop's first sale (day 1). k = how many periods before the one holding `date`; n = its number, from 1 */
+const dayNo = d => { const [y, m, dd] = d.split("-").map(Number); return Math.round(Date.UTC(y, m - 1, dd) / 864e5); };
+const dayStr = n => new Date(n * 864e5).toISOString().slice(0, 10);
+function period(date, k = 0) {
+  const start = dayNo(derive().day1), n = Math.floor((dayNo(date) - start) / 15) - k;
+  return {from: dayStr(start + n * 15), to: dayStr(start + n * 15 + 14), n: n + 1};
+}
+/* owner's profit report: report() plus the commission and the things that would make the profit look too high */
+function profit(from, to) {
+  const d = derive(), r = report(from, to), inR = x => (!from || x >= from) && (!to || x <= to);
+  r.rate = d.commission; r.commission = r2(Math.max(0, r.net) * r.rate / 100); r.after = r2(r.net - r.commission);
+  r.noCost = new Set(d.sales.filter(s => inR(s.date)).flatMap(s => s.items || []).filter(i => !(+i.cost > 0)).map(i => i.name)).size;
+  r.unpaid = r2(d.sales.filter(s => inR(s.date)).reduce((t, s) => t + Math.max(0, d.saleLeft.get(s.id) || 0), 0));
+  r.overshort = r2(d.ledger.filter(m => m.group === "overshort" && inR(m.date)).reduce((t, m) => t + m.amt, 0));
+  return r;
+}
+
 /* landed cost: spread shipping + other costs across a restock's items */
 function landed(pu) {
   const items = pu.items || [];
@@ -627,6 +646,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, profit, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
