@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.11.1";
+const VERSION = "3.12.1";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -650,7 +650,9 @@ function thumb(p) {
 }
 
 /* ================= sell ================= */
-function categories(D) { const s = new Set(D.products.filter(p => !p.freebie).map(p => p.category).filter(Boolean)); return [...s].sort(); }
+// a freebie item with a selling price (grip, edge tape) is sold on its own too; at ₱0 it is only given away
+const sellable = p => !p.freebie || +p.price > 0;
+function categories(D) { const s = new Set(D.products.filter(sellable).map(p => p.category).filter(Boolean)); return [...s].sort(); }
 function sellScreen(D) {
   const cats = categories(D);
   return `${refusedAlert()}<div class="sellbar"><div class="search">${ic("search")}<input id="sell-q" type="search" placeholder="Search" value="${esc(U.sellQ)}" autocomplete="off" enterkeyhint="search"></div>
@@ -660,7 +662,7 @@ function sellScreen(D) {
 }
 function sellResults(D) {
   const q = U.sellQ.trim().toLowerCase();
-  const items = D.products.filter(p => !p.freebie && (!U.sellCat || p.category === U.sellCat) && (!q || [p.name, p.brand, p.model, p.sku, p.category, ...(p.variants || []).map(v => v.name)].join(" ").toLowerCase().includes(q)));
+  const items = D.products.filter(p => sellable(p) && (!U.sellCat || p.category === U.sellCat) && (!q || [p.name, p.brand, p.model, p.sku, p.category, ...(p.variants || []).map(v => v.name)].join(" ").toLowerCase().includes(q)));
   if (!D.products.length) return `<div class="empty">No products yet.${isOwner() ? ` <button class="link" data-act="new-product">Add one</button>` : ""}</div>`;
   if (!items.length) return `<div class="empty">Nothing matches “${esc(U.sellQ)}”.</div>`;
   items.sort((a, b) => (D.stockOf(b.id) > 0) - (D.stockOf(a.id) > 0));
@@ -1045,7 +1047,7 @@ function productSheet(pid) {
       <div class="list">${D.lots.get(p.id).filter(l => l.left > 0).map((l, i) => `<div class="li" style="padding:7px 2px"><span class="grow"><span class="t" style="font-size:14px">${l.left} left${l.v ? ` · ${esc(l.v)}` : ""}${i === 0 ? ` <span class="badge ok">next</span>` : ""}</span><span class="s" style="display:block">${fdate(l.date)} · ${esc(l.supplier || l.src || "")}${l.left !== l.qty ? ` · ${l.qty} came in` : ""}</span></span><span class="amt">${peso(l.cost)}</span></div>`).join("")}</div>` : ""}
     ${p.notes ? `<p class="note">${esc(p.notes)}</p>` : ""}
     <div class="btns" style="margin-top:14px"><button class="btn primary" id="ps-sell">${ic("cart")} Sell</button>${!D.isKit(p) ? `<button class="btn" id="ps-in">${ic("plus")} Stock in</button>` : ""}</div>
-    <div class="btns" style="margin-top:8px">${!p.freebie ? `<button class="btn" id="ps-tag">${ic("tag")} Tag</button>` : ""}${own && !D.isKit(p) ? `<button class="btn" id="ps-adj">Adjust</button>` : ""}${own ? `<button class="btn" id="ps-edit">${ic("edit")} Edit</button>` : ""}</div>
+    <div class="btns" style="margin-top:8px">${sellable(p) ? `<button class="btn" id="ps-tag">${ic("tag")} Tag</button>` : ""}${own && !D.isKit(p) ? `<button class="btn" id="ps-adj">Adjust</button>` : ""}${own ? `<button class="btn" id="ps-edit">${ic("edit")} Edit</button>` : ""}</div>
     <div class="section-h" style="margin-top:18px"><h2 style="font-size:15px">History</h2></div>
     ${mv.length ? `<div class="list">${mv.map(x => `<div class="li" style="padding:8px 2px" ${x.kind === "sale" || x.kind === "return" ? `data-mvsale="${esc(x.kind === "sale" ? x.ref : (D.returns.find(r => r.id === x.ref)?.saleId || ""))}" role="button"` : ""}><span class="grow"><span class="t" style="font-weight:600;font-size:14px">${esc(x.what)}${x.v ? ` <span class="muted">(${esc(x.v)})</span>` : ""}</span><span class="s" style="display:block">${fdate(x.date)}${x.sub ? " · " + esc(x.sub) : ""}</span></span><span class="amt ${x.qty > 0 ? "good" : ""}">${x.qty > 0 ? "+" : ""}${x.qty}</span>${own && x.kind === "adjust" ? `<button class="x" data-deladj="${x.ref}" aria-label="Delete this adjustment" style="margin-left:6px">${ic("x")}</button>` : ""}</div>`).join("")}</div>` : `<div class="note">No stock movements yet.</div>`}`, b => {
     $$("[data-deladj]", b).forEach(x => x.onclick = () => confirmSheet("Delete this stock change?", "The count or adjustment is removed and the stock number goes back to what it was before it.", "Delete", async () => { await PJ.remove(x.dataset.deladj); toast("Stock change deleted"); productSheet(p.id); }, true));
@@ -1166,7 +1168,7 @@ function productForm(p) {
       $("#pf-cw", b).hidden = ptype !== "consign"; $("#pf-kit", b).hidden = ptype !== "kit"; $("#pf-vw", b).hidden = ptype === "kit"; $("#pf-cf", b).style.visibility = ptype === "kit" ? "hidden" : "";
       $("label[for=pf-cost]", b).textContent = ptype === "consign" ? "Owner gets per piece" : "Cost (landed)";
       $("#pf-tn", b).textContent = ptype === "consign" ? "Not your money: left out of your inventory value. Each sale adds the owner's share to what you owe them (More › Consignment)."
-        : ptype === "freebie" ? "Giveaway only (lanyards, stickers, a free shirt…): kept apart from selling stock. Enter what each one really costs you, so giving one away shows up in your profit."
+        : ptype === "freebie" ? "For giveaways (lanyards, stickers, a free shirt…), kept apart from selling stock. Sell it on its own too? Add a selling price and it shows in the Sell tab; leave the price at 0 if you only give it away. Enter what each one really costs you, so giving one away shows up in your profit."
         : ptype === "kit" ? "One price for a set of items. Selling a kit takes each piece out of stock. Its stock is how many full kits you can make." : "";
       drawM();
     };
@@ -2076,10 +2078,10 @@ function tagRow(p, sel) {
   return {name: p.name, det: [brand, p.model].filter(Boolean).join(" · "), cat: p.category || "", price: p.price, was: sel?.was || "", code: p.sku || "", qty: sel?.q || 0};
 }
 function tagList(D) { const q = (U.tagQ || "").trim().toLowerCase();
-  return D.products.filter(p => !p.freebie && (!U.tagCat || p.category === U.tagCat) && (!q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q))); }
+  return D.products.filter(p => sellable(p) && (!U.tagCat || p.category === U.tagCat) && (!q || [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase().includes(q))); }
 function tagsScreen(D) {
   const c = prnCfg(); const sel = tagSel(); const q = (U.tagQ || "").trim().toLowerCase();
-  const prods = D.products.filter(p => !p.freebie);
+  const prods = D.products.filter(sellable);
   const cats = [...new Set(prods.map(p => p.category).filter(Boolean))].sort();
   const list = tagList(D);
   const chosen = prods.filter(p => sel[p.id]?.q > 0); const n = chosen.reduce((t, p) => t + sel[p.id].q, 0);
