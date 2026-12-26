@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.10.0";
+const VERSION = "3.11.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -459,8 +459,8 @@ function needsYou(D) {
   if (pendCounts.length) A.push({n: pendCounts.length, t: `Staff stock update${pendCounts.length > 1 ? "s" : ""} to approve`, s: pendCounts.map(c => c.by).join(", ") + (newN ? ` · ${newN} new item${newN > 1 ? "s" : ""} need your cost` : ""), act: "review-counts"});
   const sc = staffChecks(D); if (sc.length) A.push({n: sc.length, cls: sc.some(x => x.cls === "bad") ? "bad" : "", t: `Refunds, voids or discounts by staff`, s: sc.slice(0, 3).map(x => x.t).join(" · "), act: "review-prices"});
   const pendUt = D.sales.filter(s => s.utangApproval === "pending"); if (pendUt.length) A.push({n: pendUt.length, t: `Utang sale${pendUt.length > 1 ? "s" : ""} to approve`, s: pendUt.map(s => `${s.customer} ${peso(s.total - s.paid)}`).join(" · "), act: "review-utang"});
-  const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.closings.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
-  if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Short at closing this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
+  const wk = today(new Date(Date.now() - 6 * 864e5)); const shorts = D.checks.filter(c => c.date >= wk && Object.values(c.diff || {}).reduce((a, b) => a + b, 0) < -0.004);
+  if (shorts.length) A.push({n: shorts.length, cls: "bad", t: `Cash drawer short this week`, s: shorts.map(c => `${fdate(c.date)} ${peso(Object.values(c.diff).reduce((a, b) => a + b, 0))}`).join(" · "), go: "cash"});
   const arrived = D.preorders.filter(p => p.status === "arrived"); if (arrived.length) A.push({n: arrived.length, cls: "ok", t: "Pre-orders ready for pickup", s: arrived.map(p => p.customer).join(", "), go: "preorders"});
   const low = D.products.filter(p => !D.isKit(p) && D.stockOf(p.id) <= (+p.low || 0)); if (low.length) A.push({n: low.length, t: "Items running low", s: low.slice(0, 4).map(p => pname(p)).join(", ") + (low.length > 4 ? "…" : ""), stockf: "low"});
   if (D.consignDue > 0) A.push({n: "₱", t: `${peso(D.consignDue)} owed to consignors`, s: D.consignors.filter(c => c.due > 0).map(c => c.name).join(", "), go: "consign"});
@@ -469,7 +469,7 @@ function needsYou(D) {
 }
 function ownerHome(D) {
   const [f, t] = periodRange(U.period); const r = PJ.report(f, t); const A = needsYou(D);
-  const closedToday = D.closings.find(c => c.date === today());
+  const closedToday = D.closings.find(c => c.type !== "count" && c.date === today());
   return `${refusedAlert()}<div class="home2"><div class="hc">
   <section class="hero">
     <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
@@ -497,7 +497,7 @@ function goalRing(D, sales) {
     <span class="num">${Math.round(pct * 100)}%</span></div><small>goal ${peso(g)}</small></div>`;
 }
 function staffHome(D) {
-  const t = today(); const r = PJ.report(t, t); const closedToday = D.closings.find(c => c.date === t);
+  const t = today(); const r = PJ.report(t, t); const closedToday = D.closings.find(c => c.type !== "count" && c.date === t), lastCount = D.closings[0];
   const mine = D.allSales.filter(s => s.date === t).slice(0, 5);
   const arrived = D.preorders.filter(p => p.status === "arrived");
   const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
@@ -511,7 +511,9 @@ function staffHome(D) {
   ${declined.length ? `<section class="card" style="border-color:var(--bad)"><b class="bad">Utang not approved — collect payment</b><div class="list">${declined.map(saleRow).join("")}</div></section>` : ""}
   ${arrived.length ? `<section class="card"><div class="section-h"><h2>Ready for pickup</h2><button class="link" data-go="preorders">Pre-orders</button></div><div class="list">${arrived.map(p => `<button class="li" data-pre="${p.id}"><span class="thumb" style="font-size:13px">${esc(initials(p.customer))}</span><span class="grow"><span class="t ell" style="display:block">${esc(p.customer)} · ${esc(p.item)}</span><span class="s">${p.deposit ? peso(p.deposit) + " deposit paid" : "No deposit"}</span></span>${ic("chev")}</button>`).join("")}</div></section>` : ""}
   </div><div class="hc">${pendCount ? `<div class="note" style="text-align:center">Your count from ${ftime(pendCount.at)} is waiting for the owner's approval.</div>` : ""}
-  <section class="card"><div class="row"><span class="grow"><b>End of day</b><div class="note">${closedToday ? `Closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count the drawer before going home."}</div></span>${closedToday ? `<span class="badge ok">Done</span>` : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>
+  <section class="card"><div class="row"><span class="grow"><b>Cash drawer</b><div class="note">${closedToday ? `Day closed by ${esc(closedToday.by)} at ${ftime(closedToday.at)}` : "Count it any time, and close the day before going home."}</div></span>${closedToday ? `<span class="badge ok">Closed</span>` : ""}</div>
+    ${lastCount ? `<div class="note" style="margin-top:6px">Last count: <b class="num">${peso(lastCount.counted?.Cash)}</b> by ${esc(lastCount.by || "")}, ${fdate(lastCount.date)} ${ftime(lastCount.at)}</div>` : ""}
+    <div class="btns" style="margin-top:10px"><button class="btn" data-act="count-cash">${ic("wallet")} Count cash</button>${closedToday ? "" : `<button class="btn primary" data-act="close-day">Close the day</button>`}</div></section>
   <section class="card"><div class="section-h"><h2>Today's sales</h2><button class="link" data-go="sales">All</button></div>
     ${mine.length ? `<div class="list">${mine.map(saleRow).join("")}</div>` : `<div class="empty">No sales yet today.</div>`}</section></div></div>`;
 }
@@ -1295,6 +1297,7 @@ function paymentSheet(c, edit) {
 function moreScreen(D) {
   const own = isOwner(); const n = PJ.pendingCount();
   const item = (go, icon, t, s) => `<button class="li" data-go="${go}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${s}</span></span>${ic("chev")}</button>`;
+  const act = (a, icon, t, s) => `<button class="li" data-act="${a}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${s}</span></span>${ic("chev")}</button>`;
   const mExp = D.expenses.filter(e => e.date.startsWith(today().slice(0, 7))).reduce((t, e) => t + +e.amount, 0);
   const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<div class="group-h">${h}</div><div class="card" style="padding:4px 12px"><div class="list">${rows.join("")}</div></div>` : ""; };
   const pendC = D.counts.filter(c => c.status === "pending").length;
@@ -1302,7 +1305,8 @@ function moreScreen(D) {
     ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — counts right away"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Stock in history", `${D.purchases.filter(p => p.status === "received").length} deliveries · cost per batch (FIFO)`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
-    ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`)]) : ""}
+    ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`), act("collect", "hand", "Collect cash", "Take cash from the drawer, leave some for change"), act("count-cash", "receipt", "Count cash", "Check the drawer against the app")])
+      : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it")])}
     ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
@@ -1349,7 +1353,7 @@ function expenseSheet(e) {
     <div class="field"><label for="ex-a">Amount</label><input class="in-text in-money" id="ex-a" inputmode="decimal" value="${e ? e.amount : ""}"></div>
     <div class="lbl" style="margin-bottom:6px">Category</div><div class="seg" style="margin-bottom:12px">${EXP_CATS.map(c => `<button class="chip" data-c="${c}" aria-pressed="${c === cat}">${c}</button>`).join("")}</div>
     <div class="field"><label for="ex-n">What for</label><input class="in-text" id="ex-n" value="${esc(e?.notes || "")}" placeholder="e.g. November rent"></div>
-    <div class="lbl" style="margin-bottom:6px">Paid with</div><div class="seg" style="margin-bottom:12px">${METHODS.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === method}">${m}</button>`).join("")}</div>
+    <div class="lbl" style="margin-bottom:6px">Paid with</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === method}">${ACCT_SHORT(m)}</button>`).join("")}</div>
     <div class="field"><label for="ex-d">Date</label><input class="in-text" type="date" id="ex-d" value="${e?.date || today()}"></div>
     <div class="err" id="ex-err"></div><button class="btn primary block" id="ex-ok">Save</button>
     ${e ? `<button class="btn danger block" id="ex-del" style="margin-top:10px">Delete</button>` : ""}`, b => {
@@ -1397,7 +1401,7 @@ function purchaseSheet(existing, working) {
         <div class="sep"></div>
         <div class="two"><div class="field"><label for="po-ship">Shipping (all)</label><input class="in-text num" id="po-ship" inputmode="decimal" value="${esc(pu.shipping)}" placeholder="0"></div><div class="field"><label for="po-oth">Other charges</label><input class="in-text num" id="po-oth" inputmode="decimal" value="${esc(pu.other)}" placeholder="customs, fees"></div></div>
         <div class="lbl" style="margin-bottom:6px">Spread charges by</div><div class="seg" style="margin-bottom:12px"><button class="chip" data-al="value" aria-pressed="${pu.alloc !== "qty"}">Item value</button><button class="chip" data-al="qty" aria-pressed="${pu.alloc === "qty"}">Number of items</button></div>
-        <div class="lbl" style="margin-bottom:6px">Paid from</div><div class="seg" style="margin-bottom:12px">${PJ.ACCTS.map(a => `<button class="chip" data-pf="${a}" aria-pressed="${pu.paidFrom === a}">${ACCT_SHORT(a)}</button>`).join("")}<button class="chip" data-pf="" aria-pressed="${!pu.paidFrom}">Not yet / elsewhere</button></div>
+        <div class="lbl" style="margin-bottom:6px">Paid from</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(a => `<button class="chip" data-pf="${a}" aria-pressed="${pu.paidFrom === a}">${ACCT_SHORT(a)}</button>`).join("")}<button class="chip" data-pf="" aria-pressed="${!pu.paidFrom}">Not yet / elsewhere</button></div>
         <div class="field"><label for="po-notes">Notes</label><input class="in-text" id="po-notes" value="${esc(pu.notes)}" placeholder="e.g. VND rate used"></div>
         <div class="card" style="background:var(--surface-2)"><div class="totals" id="po-tot">${poTotals(L, pu)}</div></div>
         <div class="err" id="po-err" style="margin:8px 0"></div>
@@ -1478,7 +1482,7 @@ function payoutSheet(c, edit) {
   let method = edit?.method || "Cash";
   openSheet(edit ? "Edit payout" : "Pay " + c.name, `
     <div class="field"><label for="po-a">Amount paid to them</label><input class="in-text in-money" id="po-a" inputmode="decimal" value="${edit ? edit.amount : c.due > 0 ? c.due : ""}"></div>
-    <div class="lbl" style="margin-bottom:6px">Paid with</div><div class="seg" style="margin-bottom:12px">${METHODS.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === method}">${m}</button>`).join("")}</div>
+    <div class="lbl" style="margin-bottom:6px">Paid with</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === method}">${ACCT_SHORT(m)}</button>`).join("")}</div>
     <div class="two"><div class="field"><label for="po-d">Date</label><input class="in-text" type="date" id="po-d" value="${edit?.date || today()}"></div>
       <div class="field"><label for="po-n">Note</label><input class="in-text" id="po-n" value="${esc(edit?.notes || "")}" placeholder="Ref no. etc."></div></div>
     <div class="err" id="po-err"></div><button class="btn primary block" id="po-ok">Save payout</button>
@@ -1650,7 +1654,7 @@ function stockInSheet(opts = {}) {
         <div class="list" style="margin-top:6px">${st.lines.map(lineH).join("") || `<div class="empty" style="padding:16px 8px">Search above to add items. Not in the app yet? Type its name and tap “New item”.</div>`}</div>
         ${own ? `${extras ? `<div class="sep"></div><div class="two"><div class="field"><label for="si-ship">Shipping (all)</label><input class="in-text num" id="si-ship" inputmode="decimal" value="${esc(st.shipping)}" placeholder="0"></div><div class="field"><label for="si-oth">Other charges</label><input class="in-text num" id="si-oth" inputmode="decimal" value="${esc(st.other)}" placeholder="0"></div></div>
           <div class="lbl" style="margin-bottom:6px">Spread charges by</div><div class="seg" style="margin-bottom:12px"><button class="chip" data-sial="value" aria-pressed="${st.alloc !== "qty"}">Item value</button><button class="chip" data-sial="qty" aria-pressed="${st.alloc === "qty"}">Number of items</button></div>
-          <div class="lbl" style="margin-bottom:6px">Paid from</div><div class="seg" style="margin-bottom:12px">${PJ.ACCTS.map(a => `<button class="chip" data-sipf="${a}" aria-pressed="${st.paidFrom === a}">${ACCT_SHORT(a)}</button>`).join("")}<button class="chip" data-sipf="" aria-pressed="${!st.paidFrom}">Not yet / elsewhere</button></div>`
+          <div class="lbl" style="margin-bottom:6px">Paid from</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(a => `<button class="chip" data-sipf="${a}" aria-pressed="${st.paidFrom === a}">${ACCT_SHORT(a)}</button>`).join("")}<button class="chip" data-sipf="" aria-pressed="${!st.paidFrom}">Not yet / elsewhere</button></div>`
           : `<button class="link" id="si-more" style="margin:6px 0">${ic("plus")} Shipping, other charges, paid from</button>`}
           <div id="si-tot">${totals()}</div>` : ""}
         <div class="err" id="si-err" style="margin:8px 0"></div>
@@ -1792,26 +1796,31 @@ async function saveCounts() {
 }
 
 /* ---- cash & money ---- */
-const ACCT_SHORT = a => a === "Bank transfer" ? "Bank" : a;
+const ACCT_SHORT = a => a === "Bank transfer" ? "Bank" : a === PJ.OWNER_CASH ? "With you" : a;
+const sumOf = o => r2(Object.values(o || {}).reduce((t, v) => t + +v, 0));
+const checkName = c => c.type === "collect" ? "Collection" : c.type === "count" ? "Cash count" : "Closing";
+const checkResult = c => { const t = sumOf(c.diff); return t ? `<span class="amt ${t < 0 ? "bad" : "warn"}">${t < 0 ? "short" : "over"} ${peso(Math.abs(t))}</span>` : `<span class="amt good">matched</span>`; };
 // cash and expenses are one Money screen with two tabs
 const moneyTabs = on => `<div class="seg" role="tablist" style="margin:0 0 12px">${[["cash", "Cash & balances"], ["expenses", "Expenses"]].map(([k, l]) => `<button class="chip" role="tab" data-money="${k}" aria-selected="${on === k}" aria-pressed="${on === k}">${l}</button>`).join("")}</div>`;
 function cashScreen(D) {
   const ym = U.cashMonth; const rows = D.ledger.filter(m => (m.date || "").startsWith(ym));
   const inn = rows.filter(m => m.amt > 0 && m.group !== "transfer").reduce((t, m) => t + m.amt, 0), out = rows.filter(m => m.amt < 0 && m.group !== "transfer").reduce((t, m) => t + m.amt, 0);
   const days = new Map(); for (const m of rows) { if (!days.has(m.date)) days.set(m.date, []); days.get(m.date).push(m); }
-  const k = D.capital; const lastClose = D.closings[0];
+  const k = D.capital;
   return `${subHead("Money", `<button class="btn primary" data-act="new-cash">${ic("plus")} Add</button>`)}${moneyTabs("cash")}
     ${!k.hasOpening ? `<div class="card" style="border:1.5px solid var(--warn)"><b>Set your starting balances first</b><p class="note" style="margin:6px 0 10px">Enter what's in the drawer, GCash, Maya and bank right now (the drawer float too). Without this, the end-of-day count will show the float as "over".</p><button class="btn primary block" data-act="opening">Set starting balances</button></div>` : ""}
     <section class="hero"><div class="eyebrow">Cash on hand · all accounts</div><div class="big ${D.cashTotal < 0 ? "bad" : ""}">${peso(D.cashTotal)}</div>
-      <div class="kpis">${PJ.ACCTS.map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v ${D.balances[a] < 0 ? "bad" : ""}">${peso(D.balances[a])}</div></div>`).join("")}</div></section>
-    <div class="btns"><button class="btn block" data-act="close-day">${ic("receipt")} Close the day</button></div>
-    ${lastClose ? `<p class="note" style="margin:0">Last closing: ${fdate(lastClose.date)} by ${esc(lastClose.by || "")}${(() => { const t = Object.values(lastClose.diff || {}).reduce((a, b) => a + +b, 0); return t ? ` · <b class="${t < 0 ? "bad" : "warn"}">${t < 0 ? "short" : "over"} ${peso(Math.abs(t))}</b>` : " · matched"; })()}</p>` : ""}
+      <div class="kpis">${PJ.MONEY.filter(a => a !== PJ.OWNER_CASH || D.balances[a]).map(a => `<div><div class="eyebrow">${a === "Cash" ? "Drawer" : ACCT_SHORT(a)}</div><div class="v ${D.balances[a] < 0 ? "bad" : ""}">${peso(D.balances[a])}</div></div>`).join("")}</div></section>
+    <button class="btn primary block" data-act="collect">${ic("hand")} Collect cash</button>
+    <div class="btns"><button class="btn" data-act="count-cash">${ic("wallet")} Count cash</button><button class="btn" data-act="close-day">${ic("receipt")} Close the day</button></div>
+    ${D.checks.length ? `<section class="card"><div class="section-h"><h2>Counts and collections</h2></div><div class="list">${D.checks.slice(0, U.allChecks ? 60 : 5).map(c => `<button class="li" ${c.type === "collect" ? `data-cashe="${c.id}"` : `data-closing="${c.id}"`} style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${c.type === "collect" ? `Collected ${peso(c.amount)} · left ${peso(c.left)}` : `${checkName(c)} · ${peso(c.counted?.Cash)}`}</span><span class="s">${fdate(c.date)} ${ftime(c.at)} · ${esc(c.by || "")}</span></span>${checkResult(c)}</button>`).join("")}</div>
+      ${D.checks.length > 5 ? `<button class="link" data-act="all-checks">${U.allChecks ? "Show fewer" : "Show more"}</button>` : ""}</section>` : ""}
     <section class="card"><div class="section-h"><h2>Where the money went (all time)</h2></div><div class="totals">
       <span class="muted">Capital you put in</span><span class="amt good">${peso(k.in)}</span>
       <span class="muted">Stock purchases paid</span><span class="amt">${peso(k.stock)}</span>
       <span class="muted">Build-out / equipment</span><span class="amt">${peso(k.buildout)}</span>
       <span class="muted">Owner draws</span><span class="amt">${peso(k.draws)}</span>
-      ${k.overshort ? `<span class="muted">Over / short at closings</span><span class="amt ${k.overshort < 0 ? "bad" : ""}">${peso(k.overshort, true)}</span>` : ""}
+      ${k.overshort ? `<span class="muted">Cash over / short</span><span class="amt ${k.overshort < 0 ? "bad" : ""}">${peso(k.overshort, true)}</span>` : ""}
       <span class="muted">Stock on shelves (at cost)</span><span class="amt gold">${peso(Math.round(D.inv.valueCost))}</span></div></section>
     <div class="row"><button class="x" data-cm="-1" aria-label="Previous month">${ic("back")}</button><div class="grow" style="text-align:center"><b>${monthLabel(ym)}</b><div class="num muted" style="font-size:13px"><span class="good">+${peso(inn)}</span> · <span>${peso(out)}</span></div></div><button class="x" data-cm="1" aria-label="Next month" ${ym >= today().slice(0, 7) ? "disabled" : ""}>${ic("chev")}</button></div>
     ${rows.length ? [...days].map(([d, ms]) => `<div class="section-h" style="margin:8px 0 4px"><span class="eyebrow">${fdate(d)}</span></div><div class="card" style="padding:2px 12px"><div class="list">${ms.map(m => `<button class="li" ${m.kind === "cash" ? `data-cashe="${m.ref}"` : m.kind === "closing" ? `data-closing="${m.ref}"` : m.kind === "sale" ? `data-sale="${m.ref}"` : ""} style="padding:8px 2px"><span class="grow"><span class="t ell" style="display:block;font-size:14px">${esc(m.what)}</span><span class="s">${esc(ACCT_SHORT(m.acct))}${m.sub ? " · " + esc(m.sub) : ""}</span></span><span class="amt ${m.amt > 0 ? "good" : ""}">${peso(m.amt, true)}</span></button>`).join("")}</div></div>`).join("")
@@ -1828,8 +1837,8 @@ function cashEntrySheet(e, preset) {
         <p class="note" style="margin:0 0 12px">${esc(t.hint)}</p>
         <div class="field"><label for="ce-a">Amount</label><input class="in-text in-money" id="ce-a" inputmode="decimal" value="${esc(c.amount)}"></div>
         <div class="lbl" style="margin-bottom:6px">${c.type === "transfer" ? "From" : t.sign > 0 ? "Into" : "Paid from"}</div>
-        <div class="seg" style="margin-bottom:12px">${PJ.ACCTS.map(a => `<button class="chip" data-ca="${a}" aria-pressed="${c.acct === a}">${ACCT_SHORT(a)}</button>`).join("")}</div>
-        ${c.type === "transfer" ? `<div class="lbl" style="margin-bottom:6px">To</div><div class="seg" style="margin-bottom:12px">${PJ.ACCTS.map(a => `<button class="chip" data-cto="${a}" aria-pressed="${c.to === a}">${ACCT_SHORT(a)}</button>`).join("")}</div>` : ""}
+        <div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(a => `<button class="chip" data-ca="${a}" aria-pressed="${c.acct === a}">${ACCT_SHORT(a)}</button>`).join("")}</div>
+        ${c.type === "transfer" ? `<div class="lbl" style="margin-bottom:6px">To</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(a => `<button class="chip" data-cto="${a}" aria-pressed="${c.to === a}">${ACCT_SHORT(a)}</button>`).join("")}</div>` : ""}
         <div class="two"><div class="field"><label for="ce-d">Date</label><input class="in-text" type="date" id="ce-d" value="${esc(c.date)}"></div>
           <div class="field"><label for="ce-n">What for</label><input class="in-text" id="ce-n" value="${esc(c.notes)}" placeholder="${c.type === "buildout" ? "e.g. steel bar for clothes" : c.type === "draw" ? "optional" : "e.g. supplier, reference no."}"></div></div>
         <div class="err" id="ce-err"></div><button class="btn primary block" id="ce-ok">Save</button>
@@ -1850,29 +1859,83 @@ function cashEntrySheet(e, preset) {
   });
 }
 function openingSheet() {
-  const D = PJ.derive();
-  openSheet("Starting balances", `<p class="note" style="margin-top:-6px">Count what's there right now. Leave an account empty if it has nothing for the shop.</p>
-    ${PJ.ACCTS.map(a => `<div class="field"><label for="ob-${ACCT_SHORT(a)}">${a === "Cash" ? "Cash drawer (include the float)" : ACCT_SHORT(a)}</label><input class="in-text num" id="ob-${ACCT_SHORT(a)}" inputmode="decimal" placeholder="0"></div>`).join("")}
+  // an account that was already counted has its balance; a starting amount on top would count that money twice
+  const D = PJ.derive(); const counted = PJ.ACCTS.filter(a => D.checks.some(c => a in (c.counted || {}))), accts = PJ.ACCTS.filter(a => !counted.includes(a));
+  openSheet("Starting balances", `<p class="note" style="margin-top:-6px">Count what's there right now. Leave an account empty if it has nothing for the shop.${counted.length ? ` ${counted.map(a => a === "Cash" ? "The cash drawer" : ACCT_SHORT(a)).join(", ")} ${counted.length > 1 ? "were" : "was"} already counted, so ${counted.length > 1 ? "they're" : "it's"} not asked here.` : ""}</p>
+    ${accts.map(a => `<div class="field"><label for="ob-${ACCT_SHORT(a)}">${a === "Cash" ? "Cash drawer (include the float)" : ACCT_SHORT(a)}</label><input class="in-text num" id="ob-${ACCT_SHORT(a)}" inputmode="decimal" placeholder="0"></div>`).join("")}
     <div class="err" id="ob-err"></div><button class="btn primary block" id="ob-ok">Save starting balances</button>`, b => {
     $("#ob-ok", b).onclick = async () => {
-      const items = PJ.ACCTS.map(a => ({a, v: r2(num($("#ob-" + ACCT_SHORT(a), b).value))})).filter(x => x.v > 0)
+      const items = accts.map(a => ({a, v: r2(num($("#ob-" + ACCT_SHORT(a), b).value))})).filter(x => x.v > 0)
         .map(x => ({kind: "cash", id: PJ.uuid(), data: {type: "opening", amount: x.v, acct: x.a, date: today(), at: new Date().toISOString(), notes: "", by: S.member.name || S.member.email}}));
       if (!items.length) return $("#ob-err", b).textContent = "Enter at least one amount.";
       await PJ.putMany(items); closeSheet(); toast("Starting balances saved"); };
+  });
+}
+// the owner takes cash out and leaves some for change. Took + left is what was in the drawer, so it is a count too
+function collectSheet(existing) {
+  const D = PJ.derive(); const note = storeDevices().some(r => r.data.store) ? `<p class="note">If the store device hasn't sent all its sales yet, the result corrects itself once it does.</p>` : "";
+  if (existing) { const c = D.checks.find(x => x.id === existing.id); if (!c) return;
+    return openSheet(`Collection · ${fdate(c.date)}`, `<p class="note" style="margin-top:-6px">By ${esc(c.by || "")}${c.at ? " at " + ftime(c.at) : ""}</p>
+      <div class="card" style="background:var(--surface-2)"><div class="totals">
+        <span class="muted">You took</span><span class="amt">${peso(c.amount)}</span>
+        <span class="muted">Left in the drawer</span><span class="amt">${peso(c.left)}</span>
+        <span class="muted">Drawer had</span><span class="amt">${peso(+c.amount + +c.left)}</span>
+        <span class="muted">App expected</span><span class="amt">${peso(c.expected.Cash + +c.amount)}</span>
+        <span class="muted">Result</span>${checkResult(c)}</div></div>
+      ${c.notes ? `<p class="note">${esc(c.notes)}</p>` : ""}${note}
+      <button class="btn danger block" id="co-del" style="margin-top:10px">Delete this collection</button>`, b => {
+      $("#co-del", b).onclick = () => confirmSheet("Delete collection?", "The cash goes back to the drawer balance in the app.", "Delete", async () => { await PJ.remove(c.id); toast("Collection deleted"); }, true);
+    });
+  }
+  const exp = D.balances.Cash, last = D.checks.find(c => c.type === "collect");
+  openSheet("Collect cash", `<p class="note" style="margin-top:-6px">App expects <b class="num">${peso(exp)}</b> in the drawer.${last ? ` Last time you left ${peso(last.left)}.` : ""}</p>
+    <div class="field"><label for="co-took">Cash you're taking</label><input class="in-text in-money" id="co-took" inputmode="decimal" placeholder="0"></div>
+    <div class="field"><label for="co-left">Cash you're leaving for change</label><input class="in-text in-money" id="co-left" inputmode="decimal" placeholder="0"></div>
+    <p class="note" id="co-sum" role="status" style="min-height:20px"></p>
+    <div class="field"><label for="co-n">Note</label><input class="in-text" id="co-n" placeholder="optional"></div>${note}
+    <div class="err" id="co-err"></div><button class="btn primary block" id="co-ok">Save collection</button>`, b => {
+    const took = $("#co-took", b), left = $("#co-left", b);
+    const sum = () => { $("#co-err", b).textContent = ""; if (took.value.trim() === "" || left.value.trim() === "") return $("#co-sum", b).textContent = "";
+      const had = r2(num(took.value) + num(left.value)), d = r2(had - exp);
+      $("#co-sum", b).innerHTML = `Drawer had <b class="num">${peso(had)}</b> · ${d ? `<b class="${d < 0 ? "bad" : "warn"}">${d < 0 ? "short" : "over"} ${peso(Math.abs(d))}</b>` : `<b class="good">matches</b>`}`; };
+    took.oninput = left.oninput = sum;
+    $("#co-ok", b).onclick = async () => {
+      const err = m => $("#co-err", b).textContent = m; const amount = r2(num(took.value)), l = r2(num(left.value));
+      if (amount <= 0) return err("Enter the cash you're taking.");
+      if (left.value.trim() === "" || l < 0) return err("Enter the cash you're leaving. Type 0 if you leave none.");
+      $("#co-ok", b).disabled = true;
+      await PJ.put("cash", {type: "collect", amount, left: l, acct: "Cash", date: today(), at: new Date().toISOString(), notes: $("#co-n", b).value.trim(), by: S.member.name || S.member.email, byId: S.user.id});
+      closeSheet(); toast(`Collected ${peso(amount)} · ${peso(l)} left in the drawer`); };
+  });
+}
+// a count during the day: only the drawer, as often as needed, and it doesn't close the day
+function countCashSheet() {
+  const own = isOwner(); const D = PJ.derive();
+  openSheet("Count cash", `<p class="note" style="margin-top:-6px">Count all the cash in the drawer, with the change money. ${own ? `App expects <b class="num">${peso(D.balances.Cash)}</b>.` : "The owner sees the count."}</p>
+    <div class="field"><label for="cc-a">Cash in drawer</label><input class="in-text in-money" id="cc-a" inputmode="decimal" placeholder="0"></div>
+    <div class="field"><label for="cc-n">Note</label><input class="in-text" id="cc-n" placeholder="optional"></div>
+    <div class="err" id="cc-err"></div><button class="btn primary block" id="cc-ok">Save count</button>`, b => {
+    $("#cc-ok", b).onclick = async () => {
+      const v = $("#cc-a", b).value.trim(), n = r2(num(v)); if (!/\d/.test(v) || n < 0) return $("#cc-err", b).textContent = "Enter the cash you counted. Type 0 if the drawer is empty.";
+      $("#cc-ok", b).disabled = true;
+      const rec = await PJ.put("closing", {type: "count", date: today(), at: new Date().toISOString(), counted: {Cash: n}, notes: $("#cc-n", b).value.trim(), by: S.member.name || S.member.email, byId: S.user.id});
+      if (!own) { closeSheet(); return toast(`Count saved: ${peso(n)}`); }
+      closeSheet(true); closingSheet(PJ.derive().closings.find(x => x.id === rec.id));
+    };
   });
 }
 function closingSheet(existing) {
   const D = PJ.derive(); const own = isOwner();
   if (existing) {
     const cl = existing;
-    return openSheet(`Closing · ${fdate(cl.date)}`, `<p class="note" style="margin-top:-6px">Counted by ${esc(cl.by || "")}${cl.at ? " at " + ftime(cl.at) : ""}</p>
+    return openSheet(`${checkName(cl)} · ${fdate(cl.date)}`, `<p class="note" style="margin-top:-6px">Counted by ${esc(cl.by || "")}${cl.at ? " at " + ftime(cl.at) : ""}</p>
       <div class="card" style="background:var(--surface-2)"><div class="totals">${Object.keys(cl.counted || {}).map(a => { const d = +(cl.diff || {})[a] || 0;
         return `<span class="muted">${ACCT_SHORT(a)}: counted ${peso(cl.counted[a])}${own ? ` vs ${peso((cl.expected || {})[a] || 0)} expected` : ""}</span>${own ? `<span class="amt ${d < 0 ? "bad" : d > 0 ? "warn" : "good"}">${d ? peso(d, true) : "✓"}</span>` : "<span></span>"}`; }).join("")}</div></div>
       ${cl.notes ? `<p class="note">${esc(cl.notes)}</p>` : ""}
       ${PJ.isStore() && PJ.pendingCount() ? `<button class="btn primary block" id="cl-send" style="margin-top:10px">${ic("sync")} Send now (${unsent().text})</button>` : ""}
-      ${own ? `<button class="btn danger block" id="cl-del" style="margin-top:10px">Delete this closing</button>` : ""}`, b => {
+      ${own ? `<button class="btn danger block" id="cl-del" style="margin-top:10px">Delete this ${cl.type === "count" ? "count" : "closing"}</button>` : ""}`, b => {
       if ($("#cl-send", b)) $("#cl-send", b).onclick = () => sendSheet();
-      if ($("#cl-del", b)) $("#cl-del", b).onclick = () => confirmSheet("Delete closing?", "Its over/short amounts come off the balances.", "Delete", async () => { await PJ.remove(cl.id); toast("Closing deleted"); }, true);
+      if ($("#cl-del", b)) $("#cl-del", b).onclick = () => confirmSheet(`Delete ${cl.type === "count" ? "count" : "closing"}?`, "Its over/short amounts come off the balances.", "Delete", async () => { await PJ.remove(cl.id); toast(cl.type === "count" ? "Count deleted" : "Closing deleted"); }, true);
     });
   }
   openSheet("Close the day", `<p class="note" style="margin-top:-6px">Count the drawer and check each app. Type what's actually there${own ? "" : " — the app compares it after you save"}.</p>
@@ -2195,8 +2258,11 @@ function bind(D) {
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "light" ? "#F4EFE4" : "#0A0907"; render(); });
   $$("[data-act=new-cash]").forEach(b => b.onclick = () => cashEntrySheet(null));
   $$("[data-act=opening]").forEach(b => b.onclick = () => openingSheet());
+  $$("[data-act=count-cash]").forEach(b => b.onclick = () => countCashSheet());
+  $$("[data-act=collect]").forEach(b => b.onclick = () => collectSheet());
+  $$("[data-act=all-checks]").forEach(b => b.onclick = () => { U.allChecks = !U.allChecks; render(); });
   $$("[data-act=close-day]").forEach(b => b.onclick = e => { e.stopPropagation(); closingSheet(); });
-  $$("[data-cashe]").forEach(b => b.onclick = () => { const e = D.cashEntries.find(x => x.id === b.dataset.cashe); if (e) cashEntrySheet(e); });
+  $$("[data-cashe]").forEach(b => b.onclick = () => { const e = D.cashEntries.find(x => x.id === b.dataset.cashe); if (e) (e.type === "collect" ? collectSheet : cashEntrySheet)(e); });
   $$("[data-closing]").forEach(b => b.onclick = () => { const c = D.closings.find(x => x.id === b.dataset.closing); if (c) closingSheet(c); });
   $$("[data-cm]").forEach(b => b.onclick = () => { U.cashMonth = shiftMonth(U.cashMonth, +b.dataset.cm); render(); });
   $$("[data-pre]").forEach(b => b.onclick = () => preorderSheet(D.preorders.find(p => p.id === b.dataset.pre)));

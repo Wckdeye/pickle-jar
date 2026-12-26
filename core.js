@@ -257,6 +257,8 @@ const isAuth = e => e && (e.status === 401 || e.code === "PGRST301" || /JWT|not 
 /* ---------- shop math (recomputed whenever records change) ---------- */
 let derived = null;
 const ACCTS = ["Cash", "GCash", "Maya", "Bank transfer"];
+const OWNER_CASH = "Cash with owner"; // cash the owner collected from the drawer and hasn't spent, banked or drawn yet
+const MONEY = [...ACCTS, OWNER_CASH];  // every place the shop's money can be; customers only ever pay into ACCTS
 const EXCHANGE = "Exchange credit";
 const CASH_TYPES = {
   opening: {label: "Starting balance", sign: 1, hint: "What's in this account on day one"},
@@ -376,7 +378,7 @@ function derive() {
   const cashEntries = list("cash").map(r => ({id: r.id, ...r.data}));
   const tOf = x => { const t = x.at ? Date.parse(x.at) : Date.parse((x.date || "1970-01-01") + "T12:00:00"); return isFinite(t) ? t : 0; };
   const ledger = [];
-  const acct = m => ACCTS.includes(m) ? m : "Cash";
+  const acct = m => MONEY.includes(m) ? m : "Cash";
   const L = (x, a, amt, what, sub, kind, ref, group) => { amt = r2(amt); if (amt) ledger.push({date: x.date || "", t: tOf(x), acct: acct(a), amt, what, sub: sub || "", kind, ref, group: group || kind}); };
   for (const s of sales) { const dep = Math.min(+s.deposit || 0, +s.paid || 0);
     if ((s.split || []).length) for (const x of s.split) L(s, x.method, +x.amount || 0, "Sale #" + s.no + " (split)", s.customer, "sale", s.id, "sales");
@@ -387,31 +389,36 @@ function derive() {
   for (const p of payments) L(p, p.method, +p.amount, "Utang payment", p.customer, "payment", p.id, "sales");
   for (const e of expenses) L(e, e.method, -(+e.amount || 0), e.notes || e.category, e.category, "expense", e.id, "expense");
   for (const po of payouts) L(po, po.method, -(+po.amount || 0), "Consignor payout", po.consignor, "payout", po.id, "payout");
-  for (const pu of purchases) if (pu.status === "received" && ACCTS.includes(pu.paidFrom)) {
+  for (const pu of purchases) if (pu.status === "received" && MONEY.includes(pu.paidFrom)) {
     const tot = landed(pu).reduce((t, i) => t + i.qty * i.landed, 0); L(pu, pu.paidFrom, -tot, "Restock paid", (pu.ref || "") + (pu.supplier ? " · " + pu.supplier : ""), "purchase", pu.id, "stock"); }
   for (const c of cashEntries) {
     const t = CASH_TYPES[c.type] || CASH_TYPES.other_out; const a = +c.amount || 0;
     if (c.type === "transfer") { L(c, c.acct, -a, "Transfer to " + c.to, c.notes, "cash", c.id, "transfer"); L(c, c.to, a, "Transfer from " + c.acct, c.notes, "cash", c.id, "transfer"); }
+    else if (c.type === "collect") { L(c, "Cash", -a, "Collected by owner", `Left ${"\u20b1" + (+c.left || 0).toLocaleString("en-PH")} in the drawer`, "cash", c.id, "transfer"); L(c, OWNER_CASH, a, "Collected from the drawer", c.notes, "cash", c.id, "transfer"); }
     else L(c, c.acct, t.sign * a, t.label, c.notes, "cash", c.id, c.type);
   }
-  // closings: what each account should have held at the moment of the count, vs what was counted
-  const closings = list("closing").map(r => ({id: r.id, ...r.data})).sort((a, b) => tOf(a) - tOf(b));
+  // drawer checks, oldest first: closings, cash counts during the day (closing records with type "count") and owner collections.
+  // Each compares what was there with what should have been there at that moment, then the balance carries on from the counted amount.
+  // A collection's own movement has the same time, so what it should match is the cash left behind.
+  const closings = list("closing").map(r => ({id: r.id, ...r.data}));
+  const collections = cashEntries.filter(c => c.type === "collect").map(c => ({...c, counted: {Cash: +c.left || 0}}));
+  const checks = [...closings, ...collections].sort((a, b) => tOf(a) - tOf(b));
   const base = [...ledger];
-  for (const cl of closings) {
-    const tc = tOf(cl); cl.expected = {}; cl.diff = {};
-    for (const a of Object.keys(cl.counted || {})) {
+  for (const ck of checks) {
+    const tc = tOf(ck), col = ck.type === "collect", at = col ? "collection" : ck.type === "count" ? "cash count" : "closing"; ck.expected = {}; ck.diff = {};
+    for (const a of Object.keys(ck.counted || {})) {
       if (!ACCTS.includes(a)) continue;
-      const exp = r2(base.filter(m => m.acct === a && m.t <= tc).reduce((t, m) => t + m.amt, 0) + ledger.filter(m => m.kind === "closing" && m.acct === a).reduce((t, m) => t + m.amt, 0));
-      cl.expected[a] = exp; cl.diff[a] = r2(+cl.counted[a] - exp);
-      L(cl, a, cl.diff[a], cl.diff[a] > 0 ? "Over at closing" : "Short at closing", cl.notes || cl.by, "closing", cl.id, "overshort");
+      const exp = r2(base.filter(m => m.acct === a && m.t <= tc).reduce((t, m) => t + m.amt, 0) + ledger.filter(m => m.group === "overshort" && m.acct === a).reduce((t, m) => t + m.amt, 0));
+      ck.expected[a] = exp; ck.diff[a] = r2(+ck.counted[a] - exp);
+      L(ck, a, ck.diff[a], (ck.diff[a] > 0 ? "Over at " : "Short at ") + at, ck.notes || ck.by, col ? "cash" : "closing", ck.id, "overshort");
     }
   }
-  closings.reverse();
+  checks.reverse(); closings.sort((a, b) => tOf(b) - tOf(a));
   ledger.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.t - a.t);
-  const balances = Object.fromEntries(ACCTS.map(a => [a, 0])); for (const m of ledger) balances[m.acct] = r2(balances[m.acct] + m.amt);
+  const balances = Object.fromEntries(MONEY.map(a => [a, 0])); for (const m of ledger) balances[m.acct] = r2(balances[m.acct] + m.amt);
   const cashTotal = r2(Object.values(balances).reduce((t, v) => t + v, 0));
   const sumG = g => r2(ledger.filter(m => m.group === g).reduce((t, m) => t + m.amt, 0));
-  const capital = {in: sumG("capital"), draws: -sumG("draw"), buildout: -sumG("buildout"), stock: -sumG("stock") - sumG("stockpay"), overshort: sumG("overshort"), hasOpening: cashEntries.some(c => c.type === "opening")};
+  const capital = {in: sumG("capital"), draws: -sumG("draw"), buildout: -sumG("buildout"), stock: -sumG("stock") - sumG("stockpay"), overshort: sumG("overshort"), hasOpening: cashEntries.some(c => c.type === "opening") || ACCTS.every(a => checks.some(c => a in (c.counted || {})))};
 
   let units = 0, valueCost = 0, valueRetail = 0, cUnits = 0, cRetail = 0, fUnits = 0, fCost = 0;
   for (const p of products) { if (isKit(p)) continue; const q = stockOf(p.id); if (q > 0) {
@@ -421,7 +428,7 @@ function derive() {
 
   const counts = list("count").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
   derived = {settings, counts, lots, products, P, isKit, stockOf, moves, purchases, adjusts, sales, allSales, returns, retBySale, returnedQty, payments, customers, saleLeft, expenses,
-    ledger, balances, cashTotal, capital, cashEntries, closings,
+    ledger, balances, cashTotal, capital, cashEntries, closings, checks,
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
     utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
@@ -621,5 +628,5 @@ function backup() {
 }
 
 window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, landed,
-  importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, CASH_TYPES, EXCHANGE};
+  importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
