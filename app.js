@@ -1249,7 +1249,7 @@ function customerSheet(key) {
   openSheet(c.name, `
     <div class="card" style="background:var(--surface-2)"><div class="eyebrow">Balance</div><div class="num ${c.owed > 0 ? "warn" : "good"}" style="font-size:30px;font-weight:600">${c.owed > 0 ? peso(c.owed) : c.owed < 0 ? peso(-c.owed) + " credit" : "Paid up"}</div>
       <div class="note">${peso(c.charged)} on utang · ${peso(c.paid)} paid back</div></div>
-    <div class="row" style="margin-top:10px"><span class="grow note" style="font-size:14px">${c.phone ? `${ic("hand")} <a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : "No phone number yet"}</span><button class="link" id="cs-edit">${ic("edit")} ${c.phone ? "Edit" : "Add phone"}</button></div>
+    <div class="row" style="margin-top:10px"><span class="grow note" style="font-size:14px">${c.phone ? `${ic("hand")} <a style="display:inline-flex;align-items:center;min-height:44px" href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : "No phone number yet"}</span><button class="link" id="cs-edit">${ic("edit")} ${c.phone ? "Edit" : "Add phone"}</button></div>
     <div class="btns" style="margin-top:12px">${canTakePayments() ? (c.owed > 0 ? `<button class="btn primary" id="cs-pay">Record payment</button>` : `<button class="btn" id="cs-pay">Record payment</button>`) : ""}${c.owed > 0 ? `<button class="btn" id="cs-remind">${ic("share")} ${c.phone ? "Text reminder" : "Remind"}</button>` : ""}</div>
     ${!canTakePayments() && c.owed > 0 ? `<p class="note">Payments on utang are taken by the owner.</p>` : ""}
     ${isOwner() ? `<button class="link" id="cs-ren" style="margin-top:6px">${ic("edit")} Rename or merge customer</button>` : ""}
