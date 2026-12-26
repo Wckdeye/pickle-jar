@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.14.0";
+const VERSION = "3.15.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -174,7 +174,7 @@ async function boot() {
   });
   let okAt = S.sync.last, wasStore = PJ.isStore();
   PJ.onChange(() => {
-    if (S.sync.last !== okAt) { okAt = S.sync.last; if (okAt) { U.offline = false; U.needSignIn = false; if (!U.meChecked) refreshMe(); warmFonts(); warmPhotos(); } }
+    if (S.sync.last !== okAt) { okAt = S.sync.last; if (okAt) { U.offline = false; U.needSignIn = false; if (!U.meChecked) refreshMe(); warmFonts(); warmPhotos(); PJ.shareStockIns().catch(() => {}); } }
     if (S.user && PJ.isStore() !== wasStore) { wasStore = !wasStore; toast(wasStore ? "Store device is on" : "Store device is off"); if (wasStore) keepStorage(); }
     if (booted) scheduleRender();
   });

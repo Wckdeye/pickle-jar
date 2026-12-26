@@ -307,6 +307,10 @@ function derive() {
   for (const pu of purchases) if (pu.status === "received") for (const it of pu.items || []) {
     add(it.pid, it.v, it.qty); mv(it.pid, {date: pu.date, qty: +it.qty, v: it.v || "", what: "Restock " + (pu.ref || ""), sub: pu.supplier || "", kind: "purchase", ref: pu.id});
   }
+  // staff devices never receive purchases (they hold costs), only the owner's list of which pieces came in
+  for (const r of list("setting")) if (r.data.type === "stockin" && !S.recs.has(r.data.purchase)) for (const it of r.data.items || []) {
+    add(it.pid, it.v, it.qty); mv(it.pid, {date: r.data.date, qty: +it.qty, v: it.v || "", what: "Stock in", sub: "", kind: "purchase", ref: r.data.purchase});
+  }
   const adjusts = list("adjust").map(r => ({id: r.id, ...r.data}));
   for (const a of adjusts) { add(a.pid, a.v, a.qty); mv(a.pid, {date: a.date, qty: +a.qty, v: a.v || "", what: a.reason || "Adjustment", sub: a.notes || "", kind: "adjust", ref: a.id}); }
 
@@ -521,6 +525,21 @@ function fifo(P, isKit, purchases, adjusts, sales, returns, SALE) {
   return lots;
 }
 
+/* The owner's stock-ins are purchase records, which staff never receive because they hold costs. For each one the owner's
+   device also keeps a "stockin" setting with only item, colour and quantity, so staff devices count the same stock.
+   Runs after a full sync; also covers older stock-ins, edits and undone ones. */
+async function shareStockIns() {
+  if (S.member?.role !== "owner") return;
+  const out = [];
+  for (const r of S.recs.values()) if (r.kind === "purchase") {
+    const id = await uuidFrom("stockin:" + r.id), cur = get(id);
+    if (r.deleted || r.data.status !== "received") { if (cur) await remove(id); continue; }
+    const data = {type: "stockin", purchase: r.id, date: r.data.date || "", items: (r.data.items || []).map(i => ({pid: i.pid, v: i.v || "", qty: +i.qty || 0}))};
+    if (!cur || JSON.stringify(canon(cur.data)) !== JSON.stringify(canon(data))) out.push({kind: "setting", id, data});
+  }
+  if (out.length) await putMany(out);
+}
+
 /* report for a date range [from, to] inclusive (YYYY-MM-DD) */
 function report(from, to) {
   const d = derive(); const inR = x => (!from || x >= from) && (!to || x <= to);
@@ -659,6 +678,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, profit, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
