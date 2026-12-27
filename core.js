@@ -614,7 +614,7 @@ function profit(from, to) {
    A share of each item's profit, turned into a rounded peso amount so the pay slip never gives away the cost, or (when the share is off,
    for items it doesn't cover and items with no cost) a percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
    Classes: A good margin, B standard, C thin margin, K consigned. Until the owner saves the classes, and for new products, the class comes from the margin. */
-const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 340;
+const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 340, DAY_OFF = 5; // DAY_OFF: Friday
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
 async function savePayDays(from, days) { return put("cash", {type: "paydays", from, days, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("paydays:" + from)); }
@@ -635,7 +635,7 @@ function commission() {
   const share = saved.share || COMM_SHARE;
   const shareAt = on => share.filter(s => s.from <= on).sort((a, b) => b.from.localeCompare(a.from))[0] || {pct: COMM_SHARE[0].pct, on: "off"};
   const covers = (st, it, cost) => !isConsigned(it) && st.on !== "off" && +cost > 0 && (st.on === "all" || isPaddle(d.P.get(it.pid)));
-  return {rates, share, shareAt, covers, dayOff: saved.dayOff ?? null, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
+  return {rates, share, shareAt, covers, dayOff: saved.dayOff ?? DAY_OFF, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
 }
 async function saveCommission(change) {
   const id = await uuidFrom("staff-commission"), {rates, classes, daily, name, share, dayOff} = {...(get(id)?.data || {}), ...change};
@@ -695,14 +695,14 @@ function attendance(from, to) {
   return [...days.values()].map(r => ({...r, hours: (r.last - r.first) / 36e5})).sort((a, b) => b.date.localeCompare(a.date) || a.by.localeCompare(b.by));
 }
 /* staff pay for one 15-day period: days worked x daily rate + commission, and how much of it is still owed.
-   A day the owner tapped is what they set. Otherwise it counts as worked if staff saved anything in the app that day, or,
-   once the weekly day off is set (0 Sunday to 6 Saturday), on every other day up to today. */
+   A day the owner tapped is what they set. Otherwise every day up to today counts as worked except the weekly
+   day off (0 Sunday to 6 Saturday), and that one counts too if staff saved anything in the app that day. */
 function staffPay(h) {
   const d = derive(), key = h.from + "|" + today(), cache = d.staffPays || (d.staffPays = new Map()); if (cache.has(key)) return cache.get(key);
   const C = commission(), r = staffComm(h.from, h.to), set = payDays(h.from), seen = new Set(attendance(h.from, h.to).map(x => x.date)), days = [];
   for (let n = dayNo(h.from); n <= dayNo(h.to); n++) {
     const on = dayStr(n), wk = new Date(n * 864e5).getUTCDay(), later = on > today();
-    const usual = seen.has(on) || (C.dayOff != null && wk !== C.dayOff && !later);
+    const usual = seen.has(on) || (wk !== C.dayOff && !later);
     days.push({d: on, v: on in set ? +set[on] : usual ? 1 : 0, wd: "SMTWTFS"[wk], later});
   }
   const worked = days.reduce((t, x) => t + x.v, 0), salary = r2(worked * C.daily), comm = Math.max(0, r.total), total = r2(salary + comm);
