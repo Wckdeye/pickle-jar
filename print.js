@@ -202,13 +202,33 @@ const support = () => ({bt: !!navigator.serial, ble: !!navigator.bluetooth, usb:
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function openSerial(port) { try { await port.open({baudRate: 9600}); } catch (e) { if (!/already open/i.test(e.message)) throw e; } return port; }
+// Which jobs ("receipt", "label") have a Bluetooth printer picked on this device. The browser remembers the printers
+// themselves after the app closes, but not which is which, so a printer is reused by itself only when there is no doubt.
+const BT_KEY = "pj:btPrinters";
+const picked = () => { try { return JSON.parse(localStorage.getItem(BT_KEY) || "[]"); } catch { return []; } };
+const setPicked = (slot, on) => { try { localStorage.setItem(BT_KEY, JSON.stringify([...picked().filter(x => x !== slot), ...(on ? [slot] : [])])); } catch {} };
+async function savedPort(slot) {
+  const ports = await navigator.serial.getPorts(), mine = ports.find(p => p._pjSlot === slot);
+  if (mine) return mine;
+  const free = ports.filter(p => !p._pjSlot);
+  return picked().includes(slot) && free.length === 1 && picked().every(x => x === slot || ports.some(p => p._pjSlot === x)) ? free[0] : null;
+}
 async function connect(slot, kind, ask = true) {
   const c = conns[slot]; if (c && c.kind === kind && c.alive()) return c;
   if (kind === "bt") {
     if (!navigator.serial) throw new Error("This browser can't reach Bluetooth printers. Use Chrome on Android or a PC.");
-    let port = (await navigator.serial.getPorts()).find(p => p._pjSlot === slot);
-    if (!port) { if (!ask) return null; port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds: [SPP]}); }
-    await openSerial(port); port._pjSlot = slot;
+    let port = await savedPort(slot);
+    if (port) {
+      try { await openSerial(port); }
+      catch { throw new Error("The printer didn't answer. Turn it on and try again, or pick it again in More › Printers › Connect."); }
+    } else {
+      if (!ask) return null;
+      port = await navigator.serial.requestPort({allowedBluetoothServiceClassIds: [SPP]}); await openSerial(port);
+      // only one printer job on this device: let go of printers picked earlier by mistake, so this one is found next time
+      if (picked().every(x => x === slot)) for (const p of await navigator.serial.getPorts()) if (p !== port && !p._pjSlot) try { await p.forget(); } catch {}
+      setPicked(slot, true);
+    }
+    port._pjSlot = slot;
     const t = {kind, name: "Bluetooth printer", rx: [], alive: () => !!port.writable,
       async write(bytes) { const w = port.writable.getWriter(); try { for (let i = 0; i < bytes.length; i += 512) { await w.write(bytes.subarray(i, i + 512)); await sleep(5); } } finally { w.releaseLock(); } },
       async close() { try { t._rd && await t._rd.cancel(); } catch {} try { await port.close(); } catch {} }};
@@ -256,7 +276,11 @@ async function connect(slot, kind, ask = true) {
   }
   throw new Error("Pick how the printer connects first.");
 }
-async function disconnect(slot) { const c = conns[slot]; delete conns[slot]; if (c) await c.close(); }
+// also forgets the picked printer, so the next Connect or Print asks again
+async function disconnect(slot) {
+  const c = conns[slot]; delete conns[slot]; setPicked(slot, false); if (c) await c.close();
+  try { for (const p of await navigator.serial?.getPorts() || []) if (p._pjSlot === slot) p._pjSlot = ""; } catch {}
+}
 const connected = slot => { const c = conns[slot]; return c && c.alive() ? c.name : ""; };
 
 // canvas → rows of 1-bit dots (1 = black), width padded to whole bytes
