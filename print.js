@@ -329,10 +329,10 @@ async function tagsDirect(rows, look, kind, lang) {
 }
 
 /* PDF: one 50 × 30 mm page per tag (copies repeat the page). Opens in FlashLabel Pro or any PDF app. */
-function pdfBytes(pages) { // pages: [{jpeg: Uint8Array, w, h (px)}], page size 50 × 30 mm
+function pdfBytes(pages, size) { // pages: [{img: {jpeg: Uint8Array, w, h (px)}}], page size in points, 50 × 30 mm if left out
   const enc = new TextEncoder(); const parts = []; const offs = []; let len = 0;
   const put = x => { const b = typeof x === "string" ? enc.encode(x) : x; parts.push(b); len += b.length; };
-  const PW = 50 / 25.4 * 72, PH = 30 / 25.4 * 72;
+  const [PW, PH] = size || [50 / 25.4 * 72, 30 / 25.4 * 72];
   const imgs = [...new Set(pages.map(p => p.img))]; const nImg = imgs.length;
   // object numbers: 1 catalog, 2 pages, 3.. images, then page + content pairs
   const imgObj = i => 3 + i, pageObj = k => 3 + nImg + k * 2, contObj = k => 4 + nImg + k * 2;
@@ -361,5 +361,41 @@ async function tagsPDF(rows, look) {
   return shareFiles([f], "Price tags", true);
 }
 
-window.PJPrint = {receiptRawBT, tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
+/* financial statements: one A4 page each, drawn as pictures so the peso sign and fonts look the same on every printer.
+   pages: [{title, sub, rows: [{l, v, s, k}], notes: []}]; k: "head" | "sum" | "total" | "" */
+function drawStatement(p, shop, made, n, of) {
+  const S = 10, W = 210 * S, H = 297 * S, cv = document.createElement("canvas"); cv.width = W; cv.height = H; // 254 dpi
+  const c = cv.getContext("2d"), L = 22 * S, R = W - 22 * S, font = (w, mm, fam = "Manrope") => { c.font = `${w} ${mm * S}px ${fam}, sans-serif`; };
+  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H); c.fillStyle = "#000"; c.textBaseline = "alphabetic";
+  let y = 28 * S; const line = (yy, h) => c.fillRect(L, yy, R - L, h);
+  font(800, 5); c.fillText(fitText(c, shop, R - L), L, y); y += 11 * S;
+  font(800, 9, "Archivo"); c.fillText(p.title, L, y); y += 8 * S;
+  font(500, 4.2); c.fillStyle = "#444"; c.fillText(p.sub, L, y); c.fillStyle = "#000"; y += 6 * S; line(y, 5); y += 10 * S;
+  const total = p.rows.reduce((t, r) => t + (r.k === "head" ? 12 : r.k ? 11 : 7.6) + (r.s ? 4.6 : 0), 0) + p.notes.length * 11;
+  const z = Math.min(1, (270 * S - y) / (total * S)); // many lines: everything gets a little smaller so a statement always stays on one page
+  for (const r of p.rows) {
+    const b = r.k === "sum" || r.k === "total";
+    if (r.k === "head") { y += 4 * S * z; font(800, 4.8 * z); c.fillText(r.l, L, y); y += 8 * S * z; continue; }
+    if (b) line(y - 5 * S * z, r.k === "total" ? 4 : 2);
+    if (b) y += 1.5 * S * z;
+    font(b ? 800 : 500, 4.3 * z); const v = r.v; c.textAlign = "right"; c.fillText(v, R, y); const vw = c.measureText(v).width; c.textAlign = "left";
+    const x = b ? L : L + 4 * S; c.fillText(fitText(c, r.l, R - x - vw - 6 * S), x, y);
+    if (r.s) { y += 4.6 * S * z; font(500, 3.4 * z); c.fillStyle = "#555"; c.fillText(fitText(c, r.s, R - x - vw), x, y); c.fillStyle = "#000"; }
+    if (r.k === "total") { c.fillRect(L, y + 2 * S * z, R - L, 2); c.fillRect(L, y + 2.8 * S * z, R - L, 2); }
+    y += (b ? 9.5 : 7.6) * S * z;
+  }
+  y += 3 * S; font(500, 3.5 * z); c.fillStyle = "#444";
+  for (const t of p.notes) { for (const w of wrap(c, t, R - L)) { c.fillText(w, L, y); y += 5 * S * z; } y += 1.5 * S; }
+  font(500, 3.2); c.fillText(made, L, 283 * S); c.textAlign = "right"; c.fillText(`Page ${n} of ${of}`, R, 283 * S);
+  return cv;
+}
+async function statementsPDF(pages, shop, made, title, save) {
+  await fontsReady(); try { await Promise.all(["800 90px Archivo", "800 50px Manrope", "500 43px Manrope"].map(f => document.fonts.load(f, "A₱"))); } catch {}
+  const out = [];
+  for (const [i, p] of pages.entries()) { const cv = drawStatement(p, shop, made, i + 1, pages.length);
+    const jpeg = await new Promise(r => cv.toBlob(r, "image/jpeg", .9)); out.push({img: {jpeg: new Uint8Array(await jpeg.arrayBuffer()), w: cv.width, h: cv.height}}); cv.width = 0; }
+  return shareFiles([new File([pdfBytes(out, [595.28, 841.89])], title + ".pdf", {type: "application/pdf"})], title, save);
+}
+
+window.PJPrint = {statementsPDF, receiptRawBT, tagsPDF, pdfBytes, yplJob, yplFrame, yplCrc, support, connect, disconnect, connected, receiptDirect, tagsDirect, printTags, drawTag, tagImages, receiptHTML, printReceipt, drawReceipt, receiptImage};
 })();

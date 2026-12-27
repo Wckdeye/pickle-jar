@@ -704,6 +704,30 @@ async function saveImplicit(from, mode, value) {
   return put("cash", {type: "implicit", steps, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("implicit-rent"));
 }
 
+/* ---------- financial statements (owner only) ----------
+   Balance sheet as of now. Every line is worked out on its own, never as "whatever makes it balance", so `diff` shows
+   when some record doesn't fit. Stock and equipment are at cost, equipment without depreciation. The rent value isn't in it. */
+function balanceSheet() {
+  const d = derive(), r = profit(null, null), sum = (...gs) => r2(d.ledger.filter(m => gs.includes(m.group)).reduce((t, m) => t + m.amt, 0));
+  const plus = (list, f) => r2(list.reduce((t, x) => t + Math.max(0, f(x)), 0)), total = o => r2(Object.values(o).reduce((t, v) => t + v, 0));
+  const stock = r2(d.inv.valueCost + d.inv.fCost), sold = r2(r.cogs - r.consign + r.freebies); // consigned items are never the shop's stock
+  const assets = {cash: d.cashTotal, utang: d.utang, stock, equipment: r2(-sum("buildout")), ahead: plus(d.consignors, c => -c.due)};
+  const owed = {consignors: d.consignDue, staff: r.staff.owed, deposits: d.deposits, credit: plus(d.customers, c => -c.owed)};
+  // stock the owner supplied: everything on the shelves or already sold that wasn't paid from the shop's own money
+  const equity = {cashIn: sum("opening", "capital"), stockIn: r2(stock + sold + sum("stock", "stockpay")), other: sum("other_in", "other_out"), overshort: sum("overshort"), draws: sum("draw"), profit: r.net};
+  const t = {assets: total(assets), owed: total(owed), equity: total(equity)};
+  return {assets, owed, equity, total: t, diff: r2(t.assets - t.owed - t.equity)};
+}
+/* money in and out of all accounts together, for a date range. Staff pay is saved with a date inside the days worked, so it goes by when it was really paid. */
+function cashFlow(from, to) {
+  const d = derive(), pay = new Set(d.expenses.filter(e => e.payFor && e.at).map(e => e.id));
+  const on = m => m.kind === "expense" && pay.has(m.ref) ? today(new Date(m.t)) : m.date;
+  const out = {start: 0, end: 0, by: {}};
+  for (const m of d.ledger) { const x = on(m); if (to && x > to) continue; out.end += m.amt; if (from && x < from) { out.start += m.amt; continue; }
+    const g = m.kind === "expense" && pay.has(m.ref) ? "staff" : m.group; out.by[g] = r2((out.by[g] || 0) + m.amt); }
+  out.start = r2(out.start); out.end = r2(out.end); return out;
+}
+
 /* landed cost: spread shipping + other costs across a restock's items */
 function landed(pu) {
   const items = pu.items || [];
@@ -785,6 +809,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
