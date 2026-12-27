@@ -876,25 +876,49 @@ function productPicker(title, cb, onCancel, opts = {}) {
 }
 // someone else's item sold for them: just a name and a price, it is never in stock. The shop's cut is fixed (PJ.CONSIGN_CUT).
 function consignSaleSheet(name, after) {
-  const own = isOwner(), names = PJ.derive().consignors.map(c => c.name).filter(Boolean);
+  const own = isOwner(), names = PJ.derive().consignors.map(c => c.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  let who = names.length === 1 ? names[0] : null, adding = own && !names.length; // only one consignor: already picked
   openSheet("Consigned item", `<p class="note">Someone else's item we sell for them. It doesn't need to be in stock.</p>
     <div class="field"><label for="cs-n">Item name</label><input class="in-text" id="cs-n" value="${esc(name || "")}" autocomplete="off" placeholder="e.g. Used JOOLA paddle"></div>
     <div class="two"><div class="field"><label for="cs-p">Price each</label><input class="in-text num" id="cs-p" inputmode="decimal" placeholder="0"></div>
       <div class="field"><label for="cs-q">How many</label><input class="in-text num" id="cs-q" inputmode="numeric" value="1"></div></div>
-    <div class="field"><label for="cs-o">Who owns it (optional)</label><input class="in-text" id="cs-o" list="cs-os" autocomplete="off" placeholder="So we know who to pay"><datalist id="cs-os">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
+    <div class="field"><span class="lbl">Who owns it</span><div class="seg" id="cs-os"></div></div>
+    ${own ? `<div class="field" id="cs-nw" hidden><label for="cs-o">New consignor's name</label><input class="in-text" id="cs-o" autocomplete="off"></div>` : ""}
     ${own ? `<p class="note" id="cs-m"></p>` : ""}
     <div class="err" id="cs-e"></div><button class="btn primary block" id="cs-ok">Add to sale</button>`, b => {
     const price = () => r2(num($("#cs-p", b).value)), qty = () => Math.round(num($("#cs-q", b).value));
     const show = () => { if (own) $("#cs-m", b).innerHTML = consignSplit(price() * Math.max(1, qty())); };
-    show(); $("#cs-p", b).oninput = show; $("#cs-q", b).oninput = show;
-    $("#cs-ok", b).onclick = () => { const nm = $("#cs-n", b).value.trim(), err = $("#cs-e", b);
+    const drawWho = () => { $("#cs-os", b).innerHTML = names.map((n, k) => `<button class="chip" data-who="${k}" aria-pressed="${!adding && who === n}">${esc(n)}</button>`).join("")
+        + (own ? `<button class="chip" data-whonew aria-pressed="${adding}">${ic("plus")} New person</button>` : `<button class="chip" data-whono aria-pressed="${who === ""}">Not sure</button>`);
+      if (own) $("#cs-nw", b).hidden = !adding;
+      $$("[data-who]", b).forEach(x => x.onclick = () => { who = names[+x.dataset.who]; adding = false; drawWho(); });
+      if ($("[data-whonew]", b)) $("[data-whonew]", b).onclick = () => { adding = true; drawWho(); $("#cs-o", b).focus(); };
+      if ($("[data-whono]", b)) $("[data-whono]", b).onclick = () => { who = ""; drawWho(); }; };
+    drawWho(); show(); $("#cs-p", b).oninput = show; $("#cs-q", b).oninput = show;
+    $("#cs-ok", b).onclick = async () => { const nm = $("#cs-n", b).value.trim(), err = $("#cs-e", b);
       if (!nm) return err.textContent = "Type the item's name.";
       if (price() <= 0) return err.textContent = "Type the price.";
       if (qty() < 1) return err.textContent = "How many are they buying?";
-      U.cart.items.push({pid: "c:" + PJ.uuid().slice(0, 13), v: "", name: nm, qty: qty(), price: price(), consign: true, consignor: $("#cs-o", b).value.trim()});
+      if (adding) who = $("#cs-o", b).value.trim();
+      if (who == null || (own && !who)) return err.textContent = adding ? "Type the new consignor's name." : "Tap who owns it.";
+      const item = {pid: "c:" + PJ.uuid().slice(0, 13), v: "", name: nm, qty: qty(), price: price(), consign: true, consignor: who};
+      if (adding) await saveConsignor(who);
+      U.cart.items.push(item);
       saveCart(); buzz(); closeSheet(true); U.sellQ = ""; render(); if (after) after(); };
     if (after) $("[data-x]", b.parentElement).onclick = () => { closeSheet(true); after(); };
     setTimeout(() => $(name ? "#cs-p" : "#cs-n", b)?.focus(), 250);
+  });
+}
+// the owner's list of consignors: "setting" records, which staff devices can read but only the owner can write
+const saveConsignor = async name => PJ.put("setting", {type: "consignor", name, at: new Date().toISOString()}, await PJ.uuidFrom("consignor:" + PJ.custKey(name)));
+function newConsignorSheet() {
+  openSheet("Add consignor", `<p class="note">They show up as a choice when you or staff sell a consigned item.</p>
+    <div class="field"><label for="nc-n">Name</label><input class="in-text" id="nc-n" autocomplete="off"></div>
+    <div class="err" id="nc-e"></div><button class="btn primary block" id="nc-ok">Add consignor</button>`, b => {
+    $("#nc-ok", b).onclick = async () => { const n = $("#nc-n", b).value.trim(); if (!n) return $("#nc-e", b).textContent = "Type their name.";
+      if (PJ.derive().consignors.some(c => c.rec && c.key === PJ.custKey(n))) return $("#nc-e", b).textContent = "They're already on the list.";
+      await saveConsignor(n); closeSheet(true); toast(`${n} added`); render(); };
+    setTimeout(() => $("#nc-n", b)?.focus(), 250);
   });
 }
 const consignSplit = total => `Shop profit ${PJ.CONSIGN_CUT}%: <b class="gold">${peso(r2(total - PJ.consignShare(total)))}</b> · owner gets <b>${peso(PJ.consignShare(total))}</b>`;
@@ -1496,14 +1520,14 @@ function purchaseSheet(existing, working) {
 /* ---- consignment ---- */
 function consignScreen(D) {
   const sales = D.consignors.reduce((t, c) => t + c.sales, 0), earned = D.consignors.reduce((t, c) => t + c.earned, 0);
-  return `${subHead("Consignment")}
+  return `${subHead("Consignment", `<button class="btn" data-act="new-consignor">${ic("plus")} Add</button>`)}
     <p class="note">Other people's items you sell for them. In <b>Sell</b>, tap <b>Consigned</b> and type the name and price. The shop's profit is always ${PJ.CONSIGN_CUT}% of the price; the rest is owed to the item's owner.</p>
     <section class="hero"><div class="eyebrow">You owe consignors</div><div class="big warn">${peso(D.consignDue)}</div>
       <div class="muted">Sold ${peso(r2(sales))} so far · your profit ${peso(r2(sales - earned))}</div></section>
     ${D.consignors.length ? `<div class="card"><div class="list">${D.consignors.map(c => `<button class="li" data-con="${esc(c.key)}"><span class="thumb">${esc(c.name ? initials(c.name) : "?")}</span>
       <span class="grow"><span class="t ell" style="display:block">${esc(conName(c))}</span><span class="s">${c.sold} sold · paid out ${peso(c.paid)}</span></span>
       <span class="amt ${c.due > 0 ? "warn" : "good"}">${c.due > 0 ? peso(c.due) : "✓"}</span></button>`).join("")}</div></div>`
-      : `<div class="empty">No consigned items sold yet.</div>`}`;
+      : `<div class="empty">No consignors yet. Tap Add to put in the first one.</div>`}`;
 }
 function consignorSheet(key) {
   const D = PJ.derive(); const c = D.consignors.find(x => x.key === key); if (!c) return;
@@ -1514,7 +1538,9 @@ function consignorSheet(key) {
       <div class="note">${c.sold} sold for ${peso(c.sales)} · their share ${peso(c.earned)} · paid out ${peso(c.paid)} · your ${PJ.CONSIGN_CUT}% ${peso(r2(c.sales - c.earned))}</div></section>
     <div class="btns"><button class="btn primary" id="cn-pay">Record payout</button><button class="btn" id="cn-share">${ic("share")} Send statement</button></div>
     <div class="section-h" style="margin-top:16px"><h2 style="font-size:15px">History</h2><span class="note">tap a sold item to change its owner</span></div>
-    <div class="list">${hist.map(h => h.h).join("") || `<div class="note">Nothing sold yet.</div>`}</div>`, b => {
+    <div class="list">${hist.map(h => h.h).join("") || `<div class="note">Nothing sold yet.</div>`}</div>
+    ${c.rec && !hist.length ? `<button class="btn danger block" id="cn-x">Remove from the list</button>` : ""}`, b => {
+    if ($("#cn-x", b)) $("#cn-x", b).onclick = async () => { await PJ.remove(c.rec); closeSheet(true); toast("Removed"); render(); };
     $("#cn-pay", b).onclick = () => payoutSheet(c);
     $("#cn-share", b).onclick = () => shareText(`${D.settings.shopName} — consignment statement for ${conName(c)}\n${today()}\n\nSold:\n${c.lines.map(l => `• ${fdate(l.date)}: ${l.qty} × ${l.name} at ${peso(l.price)} — your share ${peso(l.owe)}`).join("\n") || "• nothing yet"}\n\nYour share: ${peso(c.earned)}\nPaid to you: ${peso(c.paid)}\nBalance due to you: ${peso(Math.max(0, c.due))}`, "Consignment statement");
     $$("[data-cline]", b).forEach(x => x.onclick = () => consignOwnerSheet(c, c.lines[+x.dataset.cline]));
@@ -2347,6 +2373,7 @@ function bind(D) {
   $$("[data-period]").forEach(b => b.onclick = () => { U.period = b.dataset.period; render(); });
   $$("[data-stockf]").forEach(b => b.onclick = () => { U.stockF = b.dataset.stockf; U.tab = "stock"; U.sub = null; render(); });
   $$("[data-cat]").forEach(b => b.onclick = () => { U.sellCat = b.dataset.cat; render(); });
+  $$("[data-act=new-consignor]").forEach(b => b.onclick = newConsignorSheet);
   $$("[data-act=consign-sale]").forEach(b => b.onclick = () => consignSaleSheet(U.sellQ.trim()));
   $$("[data-act=new-product]").forEach(b => b.onclick = () => productForm(null));
   $$("[data-act=add-stock]").forEach(b => b.onclick = () => addStockSheet());

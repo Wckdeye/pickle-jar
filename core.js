@@ -373,6 +373,7 @@ function derive() {
   const payouts = list("payout").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const K = new Map();
   const cons = name => { const nm = String(name || "").trim(), k = custKey(nm) || "-"; if (!K.has(k)) K.set(k, {key: k, name: nm, sold: 0, sales: 0, earned: 0, paid: 0, payouts: [], lines: []}); return K.get(k); };
+  for (const r of list("setting")) if (r.data.type === "consignor") cons(r.data.name).rec = r.id; // the owner's list of people, also before their first sale
   for (const s of sales) for (const it of s.items || []) {
     if (!it.consign) continue; const q = it.qty - returnedQty(s.id, it.pid, it.v); if (q <= 0) continue;
     const c = cons(it.consignor), owe = r2(q * consignShare(it.price));
