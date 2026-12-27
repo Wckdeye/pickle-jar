@@ -611,35 +611,41 @@ function profit(from, to) {
 }
 
 /* ---------- staff commission (owner only) ----------
-   A share of each item's profit, turned into a rounded peso amount so the pay slip never gives away the cost, or (when the share is off,
-   for items it doesn't cover and items with no cost) a percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
-   Classes: A good margin, B standard, C thin margin, K consigned. Until the owner saves the classes, and for new products, the class comes from the margin. */
-const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 340, DAY_OFF = 5; // DAY_OFF: Friday
+   Either a percent of what the customer paid, by product type, or a share of each item's profit turned into a rounded peso amount so the
+   pay slip never gives away the cost. Kept in one "cash" record because staff devices never receive those, as steps so a change leaves
+   earlier 15-day periods as they were: [{from, on: "type" | "profit", rates: {type: %, "*": other types, K: consigned}, items: {pid: %}, pct: % of profit}] */
+const COMM_TYPES = {Paddles: 4, "Pre-loved": 4, Balls: 5, Accessories: 5, Bags: 2, Shoes: 1, "*": 2, K: 2}, THIN_RATE = 1;
+const COMM_STEPS = [{from: "2026-12-14", on: "type"}], COMM_SHARE_PCT = 20;
+const DAILY_PAY = 340, DAY_OFF = 5; // DAY_OFF: Friday
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
 async function savePayDays(from, days) { return put("cash", {type: "paydays", from, days, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("paydays:" + from)); }
-// share of profit, as steps so a change leaves earlier 15-day periods as they were paid: [{from, pct, on: "all" | "paddles" | "off"}]
-const COMM_SHARE = [{from: "2026-12-14", pct: 20, on: "all"}];
-const isPaddle = p => p?.category === "Paddles" || p?.category === "Pre-loved";
 // commission in pesos for one piece: rounded, so nobody can work back the exact cost from it
 function shareAmount(price, cost, pct) {
   const v = (price - cost) * pct / 100; if (!(v > 0)) return 0;
   const step = v >= 200 ? 50 : v >= 50 ? 25 : v >= 10 ? 5 : 1; return Math.max(1, Math.round(v / step) * step);
 }
 const isConsigned = it => !!(it.consign || String(it.pid || "").startsWith("c:") );
-function autoClass(price, cost) { if (!(cost > 0) || !(price > 0)) return "B"; const m = (price - cost) / price * 100; return m >= 30 ? "A" : m >= 12 ? "B" : "C"; }
 function commission() {
-  const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, map = saved.classes || {};
-  const rates = {...COMM_RATES, ...(saved.rates || {})};
-  const classOf = it => { if (isConsigned(it)) return "K"; if (map[it.pid]) return map[it.pid]; const p = d.P.get(it.pid); return p ? autoClass(+p.price, +p.cost) : autoClass(+it.price, +it.cost); };
-  const share = saved.share || COMM_SHARE;
-  const shareAt = on => share.filter(s => s.from <= on).sort((a, b) => b.from.localeCompare(a.from))[0] || {pct: COMM_SHARE[0].pct, on: "off"};
-  const covers = (st, it, cost) => !isConsigned(it) && st.on !== "off" && +cost > 0 && (st.on === "all" || isPaddle(d.P.get(it.pid)));
-  return {rates, share, shareAt, covers, dayOff: saved.dayOff ?? DAY_OFF, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
+  const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, steps = saved.steps || COMM_STEPS;
+  const full = s => ({...s, on: s.on === "profit" ? "profit" : "type", pct: s.pct || COMM_SHARE_PCT, rates: {...COMM_TYPES, ...(s.rates || {})}, items: s.items || {}});
+  const stepAt = on => { const o = [...steps].sort((a, b) => b.from.localeCompare(a.from)); return full(o.find(s => s.from <= on) || o[o.length - 1] || COMM_STEPS[0]); };
+  const typeOf = it => isConsigned(it) ? "K" : d.P.get(it.pid)?.category || "Other";
+  const typeRate = (st, k) => st.rates[k] ?? st.rates["*"];
+  // an item where the type's rate would take more than half of the profit earns THIN_RATE, unless the owner set its own rate
+  const isThin = (st, k, price, cost) => k !== "K" && cost > 0 && typeRate(st, k) > THIN_RATE && price * typeRate(st, k) / 100 > (price - cost) / 2;
+  // what one line earns under a step: a peso amount per piece, or a percent of the price. it: {pid, price, cost, consign}
+  const ruleOf = (st, it) => {
+    const k = typeOf(it), price = +it.price || 0, cost = +it.cost || 0;
+    if (st.on === "profit" && k !== "K" && cost > 0) return {k: "S", each: shareAmount(price, cost, st.pct)};
+    if (k !== "K" && st.items[it.pid] != null) return {k, pct: +st.items[it.pid], own: true};
+    return isThin(st, k, price, cost) ? {k, pct: Math.min(THIN_RATE, typeRate(st, k)), thin: true} : {k, pct: typeRate(st, k)};
+  };
+  return {steps, stepAt, typeOf, typeRate, ruleOf, dayOff: saved.dayOff ?? DAY_OFF, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0};
 }
 async function saveCommission(change) {
-  const id = await uuidFrom("staff-commission"), {rates, classes, daily, name, share, dayOff} = {...(get(id)?.data || {}), ...change};
-  return put("cash", {type: "staffcomm", ...(rates ? {rates} : {}), ...(classes ? {classes} : {}), ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), ...(share ? {share} : {}), ...(dayOff == null ? {} : {dayOff}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
+  const id = await uuidFrom("staff-commission"), {daily, name, steps, dayOff} = {...(get(id)?.data || {}), ...change};
+  return put("cash", {type: "staffcomm", ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), ...(steps ? {steps} : {}), ...(dayOff == null ? {} : {dayOff}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
 }
 /* the day each sale became fully paid ("" = still owed). Utang payments clear a customer's oldest sales first, same as the utang list */
 function paidDates(d) {
@@ -660,17 +666,17 @@ function paidDates(d) {
 /* what the staff earned in commission in a date range (sales saved by the owner count only if the owner says so): a sale counts on the day it's fully paid, a return comes off on the day it came back */
 function staffComm(from, to) {
   const d = derive(), C = commission(), paidOn = paidDates(d), inR = x => (!from || x >= from) && (!to || x <= to);
-  const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0, lines: []};
-  for (const k of ["S", ...Object.keys(COMM_RATES)]) r.classes[k] = {sales: 0, comm: 0};
+  const r = {groups: new Map(), people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0, lines: []};
   // on: the day the sale counts, which picks the rule. A discount lowers the commission by the same percent as the price.
   const lineOf = (s, it, qty, on) => {
-    const ratio = paidRatio(s, it), sales = r2(qty * it.price * ratio), st = C.shareAt(on), sh = C.covers(st, it, it.cost), k = sh ? "S" : C.classOf(it);
-    return {k, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: sh ? r2(shareAmount(+it.price, +it.cost, st.pct) * qty * ratio) : r2(sales * C.rates[k] / 100)};
+    const ratio = paidRatio(s, it), sales = r2(qty * it.price * ratio), {k, pct, each} = C.ruleOf(C.stepAt(on), it);
+    return {k, pct, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: k === "S" ? r2(each * qty * ratio) : r2(sales * pct / 100)};
   };
   const count = (s, l, sign, date) => {
-    r.lines.push({date, k: l.k, name: l.name, qty: l.qty, sales: r2(sign * l.sales), comm: r2(sign * l.comm), back: sign < 0});
+    const key = `${l.k}|${l.pct ?? ""}`, g = r.groups.get(key) || {key, k: l.k, pct: l.pct, sales: 0, comm: 0}; r.groups.set(key, g);
+    r.lines.push({date, key, k: l.k, name: l.name, qty: l.qty, sales: r2(sign * l.sales), comm: r2(sign * l.comm), back: sign < 0});
     const id = s.byId || s.by || "?", p = r.people.get(id) || {by: s.by || "Unknown", sales: 0, comm: 0}; r.people.set(id, p);
-    for (const o of [r.classes[l.k], p]) { o.sales = r2(o.sales + sign * l.sales); o.comm = r2(o.comm + sign * l.comm); }
+    for (const o of [g, p]) { o.sales = r2(o.sales + sign * l.sales); o.comm = r2(o.comm + sign * l.comm); }
     r.sales = r2(r.sales + sign * l.sales); r.total = r2(r.total + sign * l.comm);
   };
   for (const s of d.sales) {
@@ -683,6 +689,9 @@ function staffComm(from, to) {
       for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0, on), -1, rt.date > on ? rt.date : on); }
   }
   r.lines.sort((a, b) => a.date.localeCompare(b.date));
+  // share of profit first, consigned last, types with the higher rate first in between
+  const rank = g => g.k === "S" ? 0 : g.k === "K" ? 2 : 1;
+  r.groups = [...r.groups.values()].sort((a, b) => rank(a) - rank(b) || a.k.localeCompare(b.k) || b.pct - a.pct);
   r.people = [...r.people.values()].filter(p => p.sales || p.comm).sort((a, b) => b.comm - a.comm);
   return r;
 }
@@ -830,6 +839,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, shareAmount, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
