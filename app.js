@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "4.4.0";
+const VERSION = "4.5.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2204,11 +2204,13 @@ function implicitSheet() {
 
 /* ---- staff pay (owner): days worked x daily rate + commission, every 15 days ---- */
 const COMM_NAMES = {A: "Class A", B: "Class B", C: "Class C", K: "Consigned"};
+const COMM_GROUPS = {S: "Commission per item", ...COMM_NAMES}; // S: share of profit. The percent is never printed or shared, staff could work out the cost from it
 const staffPay = PJ.staffPay;
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const dayCount = n => `${n} day${n === 1 ? "" : "s"}`;
 function staffCommScreen() {
   const k = U.prK || 0, h = PJ.period(today(), k), {C, r, days, worked, salary, total, paid, paidSum, owed} = staffPay(h), D = PJ.derive();
-  const noCost = C.saved ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length;
+  const st = C.shareAt(h.to), noCost = C.saved && st.on !== "all" ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length;
   const mine = D.sales.filter(s => s.byId === S.user.id && s.date >= h.from && s.date <= h.to);
   return `${subHead("Staff pay", `<button class="btn" data-act="share-comm">${ic("share")} Share</button>`)}
     ${halfNav(h, k, "prk")}
@@ -2219,26 +2221,28 @@ function staffCommScreen() {
     <button class="btn ${paid.length ? "primary" : ""} block" data-act="pay-slip">${ic("printer")} Pay slip</button>
     <section class="card"><div class="section-h"><h2>Days worked</h2><button class="link" data-act="daily-rate">${peso(C.daily)} a day</button></div>
       <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px">${days.map(x => `<button class="chip" data-payday="${x.d}" data-v="${x.v}" ${x.later ? "disabled" : ""} aria-pressed="${x.v > 0}" aria-label="${fdate(x.d)}: ${x.v === 1 ? "worked" : x.v ? "half day" : "not worked"}" style="flex-direction:column;justify-content:center;min-height:56px;padding:4px;gap:0;line-height:1.25;text-align:center;${x.later ? "opacity:.4" : ""}"><span style="display:block;font-size:12px">${x.wd} ${+x.d.slice(8)}</span><b style="display:block;font-size:13px">${x.v === 1 ? "Full" : x.v ? "Half" : "Off"}</b></button>`).join("")}</div>
-      <p class="note" style="margin:10px 0 0"><b>${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}.</b> Tap a day to change it: full, half, off. Days with staff activity in the app start as full, the rest as off, so check them before paying.</p></section>
+      <p class="note" style="margin:10px 0 0"><b>${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}.</b> Tap a day to change it: full, half, off. Every day starts as full except ${WEEKDAYS[C.dayOff]}, the weekly day off. A day off with staff activity in the app starts as full too, so check the days before paying.</p></section>
     <section class="card"><div class="section-h"><h2>Commission</h2><button class="link" data-act="comm-classes">Rates and items</button></div>
-      <div class="list">${Object.keys(COMM_NAMES).map(c => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block">${COMM_NAMES[c]} · ${r.rates[c]}%</span><span class="s">${peso(r.classes[c].sales)} sold</span></span><span class="amt">${peso(r.classes[c].comm)}</span></div>`).join("")}</div>
+      <div class="list">${Object.keys(COMM_GROUPS).filter(c => r.classes[c].sales || r.classes[c].comm || (c === "S" ? st.on !== "off" : c === "K" || st.on !== "all")).map(c => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block">${c === "S" ? `Share of profit · ${st.pct}%` : `${COMM_NAMES[c]} · ${r.rates[c]}%`}</span><span class="s">${peso(r.classes[c].sales)} sold</span></span><span class="amt">${peso(r.classes[c].comm)}</span></div>`).join("")}</div>
       ${r.people.length > 1 ? `<p class="note" style="margin:10px 0 0">By account: ${r.people.map(p => `${esc(p.by)} ${peso(p.comm)}`).join(", ")}.</p>` : ""}</section>
     ${mine.length ? `<section class="card"><div class="section-h"><h2>Sales you entered</h2></div><p class="note" style="margin:0 0 4px">These don't earn commission unless you add them, for example when staff made the sale and you typed it in.</p>
       <div class="list">${mine.map(s => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${esc((s.items || []).map(i => (i.qty > 1 ? i.qty + "× " : "") + i.name).join(", "))}</span><span class="s">${fdate(s.date)} · ${peso(s.total)}</span></span><button class="chip" data-commsale="${s.id}" aria-pressed="${!!s.commStaff}">${s.commStaff ? "Added" : "Add"}</button></div>`).join("")}</div></section>` : ""}
     ${r.waiting > 0 ? `<p class="note" style="margin:0"><b class="warn">Waiting:</b> ${peso(r.waiting)} more commission once ${peso(r.waitingSales)} of utang sales is fully paid.</p>` : ""}
     ${r.total < 0 ? `<p class="note" style="margin:0"><b class="warn">Check:</b> returns were more than sales, so commission is ₱0 here, not ${peso(r.total)}.</p>` : ""}
-    ${noCost ? `<p class="note" style="margin:0"><b class="warn">Check:</b> ${noCost} item${noCost > 1 ? "s have" : " has"} no cost, so ${noCost > 1 ? "they're" : "it's"} in Class B for now. Set the class under Rates and items.</p>` : ""}
-    <p class="note" style="margin:0">Commission is a percent of the price the customer paid, after discounts, on every sale saved by staff. Sales you entered count only if you add them. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
+    ${noCost ? `<p class="note" style="margin:0"><b class="warn">Check:</b> ${noCost} item${noCost > 1 ? "s have" : " has"} no cost, so ${noCost > 1 ? "they earn" : "it earns"} a percent of the price for now. Add the cost in Stock.</p>` : ""}
+    <p class="note" style="margin:0">${st.on === "off" ? "Commission is a percent of the price the customer paid, after discounts, on every sale saved by staff." : `Commission is ${st.pct}% of the profit on ${st.on === "all" ? "each item" : "each paddle"}, rounded to a peso amount, on every sale saved by staff. A discount lowers it by the same percent as the price. ${st.on === "all" ? "Consigned items earn" : "Everything else earns"} a percent of the price. <b>Don't tell staff the ${st.pct}%:</b> with it they can work out about what you paid. The pay slip shows pesos only.`} Sales you entered count only if you add them. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
 }
 function shareComm() {
   const h = PJ.period(today(), U.prK || 0), {C, r, worked, salary, total} = staffPay(h), D = PJ.derive();
-  shareText(`${D.settings.shopName} — staff pay\n${halfLabel(h)}, ${h.to.slice(0, 4)}${U.prK ? "" : " (so far)"}\n\nSalary: ${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}\n${Object.keys(COMM_NAMES).filter(c => r.classes[c].sales).map(c => `${COMM_NAMES[c]}: ${peso(r.classes[c].sales)} × ${r.rates[c]}% = ${peso(r.classes[c].comm)}`).join("\n")}\nCommission: ${peso(Math.max(0, r.total))}\nTotal pay: ${peso(total)}`, "Staff pay");
+  shareText(`${D.settings.shopName} — staff pay\n${halfLabel(h)}, ${h.to.slice(0, 4)}${U.prK ? "" : " (so far)"}\n\nSalary: ${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}\n${Object.keys(COMM_GROUPS).filter(c => r.classes[c].sales).map(c => `${COMM_GROUPS[c]}: ${peso(r.classes[c].sales)} ${c === "S" ? "sold" : `× ${r.rates[c]}%`} = ${peso(r.classes[c].comm)}`).join("\n")}\nCommission: ${peso(Math.max(0, r.total))}\nTotal pay: ${peso(total)}`, "Staff pay");
 }
 function dailySheet() {
-  openSheet("Daily salary", `<p class="note" style="margin-top:-6px">For one full day. It applies to every period, past ones too. Staff can't see this.</p>
-    <div class="field"><label for="dr-p">Pay per day</label><input class="in-text num" id="dr-p" inputmode="decimal" value="${PJ.commission().daily}"></div>
+  const C = PJ.commission();
+  openSheet("Daily salary", `<p class="note" style="margin-top:-6px">These apply to every period, past ones too, except days you tapped yourself. Staff can't see this.</p>
+    <div class="field"><label for="dr-p">Pay for one full day</label><input class="in-text num" id="dr-p" inputmode="decimal" value="${C.daily}"></div>
+    <div class="field"><label for="dr-o">Weekly day off</label><select class="in-text" id="dr-o">${WEEKDAYS.map((w, i) => `<option value="${i}" ${i === C.dayOff ? "selected" : ""}>${w}</option>`).join("")}</select></div>
     <div class="err" id="dr-e"></div><button class="btn primary block" id="dr-s">Save</button>`, b => {
-    $("#dr-s", b).onclick = async () => { const v = r2(num($("#dr-p", b).value)); if (v <= 0) return $("#dr-e", b).textContent = "Enter the pay per day."; await PJ.saveCommission({daily: v}); closeSheet(); toast("Daily salary saved"); };
+    $("#dr-s", b).onclick = async () => { const v = r2(num($("#dr-p", b).value)); if (v <= 0) return $("#dr-e", b).textContent = "Enter the pay per day."; await PJ.saveCommission({daily: v, dayOff: +$("#dr-o", b).value}); closeSheet(); toast("Daily salary saved"); };
   });
 }
 async function tapPayDay(d, v) { const h = PJ.period(today(), U.prK || 0); await PJ.savePayDays(h.from, {...PJ.payDays(h.from), [d]: v === 1 ? 0.5 : v ? 0 : 1}); }
@@ -2254,7 +2258,7 @@ function payStaffSheet() {
       await PJ.put("expense", {amount, category: "Salaries", method, notes: `Staff pay ${halfLabel(h)}`, date: h.to < today() ? h.to : today(), at: new Date().toISOString(), payFor: h.from}); closeSheet(); toast("Staff pay recorded"); paySlipSheet(); };
   });
 }
-/* pay slip for the staff to sign: every sale with its commission. Prices and rates only, never cost or profit. */
+/* pay slip for the staff to sign: every sale with its commission. Prices and peso amounts only, never cost, profit or the share of profit. */
 function paySlipLines(h, name) {
   const {C, r, days, worked, salary, total, paid} = staffPay(h), L = [], comm = Math.max(0, r.total);
   L.push({k: "title", text: PJ.derive().settings.shopName}, {k: "center", text: "Staff pay slip", b: true}, {k: "center", text: `${halfLabel(h)}, ${h.to.slice(0, 4)}`}, {k: "rule"});
@@ -2262,9 +2266,9 @@ function paySlipLines(h, name) {
   L.push({k: "text", text: "Salary", b: true}, {k: "lr", l: `${dayCount(worked)} × ${peso(C.daily)}`, r: peso(salary)});
   if (worked) L.push({k: "text", text: `Worked: ${days.filter(x => x.v).map((x, i, a) => `${!i || a[i - 1].d.slice(5, 7) !== x.d.slice(5, 7) ? dm(x.d) : +x.d.slice(8)}${x.v < 1 ? " (half)" : ""}`).join(", ")}`});
   L.push({k: "rule"});
-  for (const c of Object.keys(COMM_NAMES)) {
+  for (const c of Object.keys(COMM_GROUPS)) {
     const rows = r.lines.filter(x => x.k === c); if (!rows.length) continue;
-    L.push({k: "text", text: `${COMM_NAMES[c]}: ${r.rates[c]}% commission`, b: true});
+    L.push({k: "text", text: c === "S" ? COMM_GROUPS.S : `${COMM_NAMES[c]}: ${r.rates[c]}% commission`, b: true});
     for (const x of rows) L.push({k: "lr", l: `${dm(x.date)} ${x.back ? "Returned " : ""}${x.qty > 1 ? x.qty + "× " : ""}${x.name}, ${peso(Math.abs(x.sales))}`, r: peso(x.comm)});
     L.push({k: "lr", l: `${peso(r.classes[c].sales)} sold`, r: peso(r.classes[c].comm), b: true}, {k: "gap"});
   }
@@ -2291,21 +2295,38 @@ function paySlipSheet() {
   });
 }
 function commClassSheet() {
-  const D = PJ.derive(), C = PJ.commission();
-  const items = D.products.filter(p => (+p.price > 0 || C.map[p.id])).map(p => ({p, c: C.classOf({pid: p.id})})).sort((a, b) => a.c.localeCompare(b.c) || (a.p.name || "").localeCompare(b.p.name || ""));
+  const D = PJ.derive(), C = PJ.commission(), h = PJ.period(today(), U.prK || 0), st = {...C.shareAt(h.to)};
+  const items = D.products.filter(p => (+p.price > 0 || C.map[p.id])).map(p => ({p, c: C.classOf({pid: p.id})})).sort((a, b) => b.p.price - a.p.price || (a.p.name || "").localeCompare(b.p.name || ""));
   const names = new Map(); for (const {p} of items) names.set(p.name, (names.get(p.name) || 0) + 1);
   const label = p => p.name + (names.get(p.name) > 1 ? ` (${[p.brand, p.model].filter(Boolean).join(" ") || peso(p.price)})` : "");
-  openSheet("Rates and items", `<p class="note" style="margin-top:-6px">Percent of the selling price. Changes apply to every period, past ones too.${C.saved ? "" : " The app sorted your items by their margin: 30% and up is A, 12% and up is B, the rest is C. Saving keeps them where they are, even if a cost or price changes later."}</p>
+  const cls = Object.fromEntries(items.map(({p, c}) => [p.id, c])), shared = p => C.covers(st, {pid: p.id}, p.cost), amt = p => PJ.shareAmount(+p.price, +p.cost, st.pct);
+  openSheet("Rates and items", `<div class="lbl" style="margin-bottom:6px">Share of profit for</div>
+    <div class="seg" style="margin-bottom:12px">${[["all", "Everything"], ["paddles", "Paddles only"], ["off", "Off"]].map(([v, t]) => `<button class="chip" data-on="${v}" aria-pressed="${v === st.on}">${t}</button>`).join("")}</div>
+    <div class="field" id="cc-pf"><label for="cc-pct">Percent of the profit</label><input class="in-text num" id="cc-pct" inputmode="decimal" value="${st.pct}"></div>
+    <div class="lbl" style="margin-bottom:6px">Percent of the selling price</div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${Object.keys(COMM_NAMES).map(c => `<div class="field"><label for="cc-${c}">${COMM_NAMES[c]}</label><input class="in-text num" id="cc-${c}" inputmode="decimal" value="${C.rates[c]}"></div>`).join("")}</div>
-    <div class="list">${items.map(({p, c}) => `<div class="li" style="padding:8px 0"><span class="grow"><span class="t" style="display:block">${esc(label(p))}</span><span class="s">${peso(p.price)}${C.saved && !C.isSet(p.id) ? " · new" : ""}</span></span><select class="in-text" data-cc="${p.id}" aria-label="Class for ${esc(label(p))}" style="width:76px;flex:none">${["A", "B", "C"].map(x => `<option ${x === c ? "selected" : ""}>${x}</option>`).join("")}</select></div>`).join("")}</div>
+    <p class="note" id="cc-n" style="margin-top:0"></p>
+    <div class="list" id="cc-l"></div>
     <div class="err" id="cc-e"></div><button class="btn primary block" id="cc-s" style="margin-top:12px">Save</button>
     <button class="btn block" id="cc-share" style="margin-top:8px">${ic("share")} Share the list with staff</button>
-    <p class="note">The shared list shows items, classes and rates only, never your cost.</p>`, b => {
-    const read = () => { const rates = {}; for (const c of Object.keys(COMM_NAMES)) { const t = $("#cc-" + c, b).value.trim(), v = num(t); if (t === "" || v < 0 || v > 100) { $("#cc-e", b).textContent = `Enter a number from 0 to 100 for ${COMM_NAMES[c]}.`; return null; } rates[c] = v; }
-      $("#cc-e", b).textContent = ""; return {rates, classes: Object.fromEntries($$("[data-cc]", b).map(x => [x.dataset.cc, x.value]))}; };
+    <p class="note">The shared list shows each item's commission only, never your cost or the percent of profit.</p>`, b => {
+    const draw = () => {
+      $("#cc-pf", b).hidden = st.on === "off"; $$("[data-on]", b).forEach(x => x.setAttribute("aria-pressed", x.dataset.on === st.on));
+      $("#cc-n", b).textContent = `${st.on === "off" ? "" : `The peso amounts are rounded so staff can't work out your exact cost. ${st.on === "all" ? "Classes A to C are used only for items with no cost." : "Everything that isn't a paddle uses its class."} `}The share of profit starts ${fdate(h.from)}, and earlier periods stay as they are. A change to the class or consigned percent applies to past periods too.`;
+      $("#cc-l", b).innerHTML = items.map(({p}) => `<div class="li" style="padding:8px 0"><span class="grow"><span class="t" style="display:block">${esc(label(p))}</span><span class="s">${peso(p.price)}${shared(p) && +p.cost < p.price * 0.2 ? ` · <b class="warn">check the cost, ${peso(p.cost)}</b>` : ""}${!(+p.cost > 0) ? " · no cost" : ""}</span></span>${shared(p) ? `<span class="amt">${peso(amt(p))}</span>`
+        : `<select class="in-text" data-cc="${p.id}" aria-label="Class for ${esc(label(p))}" style="width:76px;flex:none">${["A", "B", "C"].map(x => `<option ${x === cls[p.id] ? "selected" : ""}>${x}</option>`).join("")}</select>`}</div>`).join("");
+      $$("[data-cc]", b).forEach(x => x.onchange = () => { cls[x.dataset.cc] = x.value; });
+    };
+    draw(); $$("[data-on]", b).forEach(x => x.onclick = () => { st.on = x.dataset.on; draw(); });
+    $("#cc-pct", b).oninput = e => { const v = num(e.target.value); if (v > 0 && v <= 100) { st.pct = v; draw(); } };
+    const read = () => { const rates = {}, pt = num($("#cc-pct", b).value), bad = t => { $("#cc-e", b).textContent = t; return null; };
+      if (st.on !== "off" && !(pt > 0 && pt <= 100)) return bad("Enter a percent of the profit from 1 to 100.");
+      for (const c of Object.keys(COMM_NAMES)) { const t = $("#cc-" + c, b).value.trim(), v = num(t); if (t === "" || v < 0 || v > 100) return bad(`Enter a number from 0 to 100 for ${COMM_NAMES[c]}.`); rates[c] = v; }
+      $("#cc-e", b).textContent = ""; return {rates, classes: {...C.map, ...cls}, share: [...C.share.filter(s => s.from < h.from), {from: h.from, pct: st.pct, on: st.on}]}; };
     $("#cc-s", b).onclick = async () => { const v = read(); if (!v) return; await PJ.saveCommission(v); closeSheet(); toast("Commission saved"); };
-    $("#cc-share", b).onclick = () => { const v = read(); if (!v) return;
-      shareText(`${D.settings.shopName} — commission rates\n\n${["A", "B", "C"].map(c => `${COMM_NAMES[c]} (${v.rates[c]}%)\n${[...new Set(items.filter(i => v.classes[i.p.id] === c).map(i => label(i.p)))].map(n => "• " + n).join("\n")}`).join("\n\n")}\n\nConsigned items: ${v.rates.K}%`, "Commission rates"); };
+    $("#cc-share", b).onclick = () => { const v = read(); if (!v) return; const by = items.filter(i => shared(i.p) && amt(i.p) > 0), rest = items.filter(i => !shared(i.p));
+      const parts = [by.length ? `Commission per piece\n${[...new Set(by.map(i => `• ${label(i.p)}: ${peso(amt(i.p))}`))].join("\n")}` : "", ...["A", "B", "C"].map(c => { const l = [...new Set(rest.filter(i => cls[i.p.id] === c).map(i => "• " + label(i.p)))]; return l.length ? `${COMM_NAMES[c]} (${v.rates[c]}% of the price)\n${l.join("\n")}` : ""; }), `Consigned items: ${v.rates.K}% of the price`];
+      shareText(`${D.settings.shopName} — commission\n\n${parts.filter(Boolean).join("\n\n")}`, "Commission"); };
   });
 }
 
