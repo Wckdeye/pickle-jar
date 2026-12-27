@@ -611,23 +611,35 @@ function profit(from, to) {
 }
 
 /* ---------- staff commission (owner only) ----------
-   A percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
+   A share of each item's profit, turned into a rounded peso amount so the pay slip never gives away the cost, or (when the share is off,
+   for items it doesn't cover and items with no cost) a percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
    Classes: A good margin, B standard, C thin margin, K consigned. Until the owner saves the classes, and for new products, the class comes from the margin. */
 const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 340;
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
 async function savePayDays(from, days) { return put("cash", {type: "paydays", from, days, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("paydays:" + from)); }
+// share of profit, as steps so a change leaves earlier 15-day periods as they were paid: [{from, pct, on: "all" | "paddles" | "off"}]
+const COMM_SHARE = [{from: "2026-12-14", pct: 20, on: "all"}];
+const isPaddle = p => p?.category === "Paddles" || p?.category === "Pre-loved";
+// commission in pesos for one piece: rounded, so nobody can work back the exact cost from it
+function shareAmount(price, cost, pct) {
+  const v = (price - cost) * pct / 100; if (!(v > 0)) return 0;
+  const step = v >= 200 ? 50 : v >= 50 ? 25 : v >= 10 ? 5 : 1; return Math.max(1, Math.round(v / step) * step);
+}
 const isConsigned = it => !!(it.consign || String(it.pid || "").startsWith("c:") );
 function autoClass(price, cost) { if (!(cost > 0) || !(price > 0)) return "B"; const m = (price - cost) / price * 100; return m >= 30 ? "A" : m >= 12 ? "B" : "C"; }
 function commission() {
   const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, map = saved.classes || {};
   const rates = {...COMM_RATES, ...(saved.rates || {})};
   const classOf = it => { if (isConsigned(it)) return "K"; if (map[it.pid]) return map[it.pid]; const p = d.P.get(it.pid); return p ? autoClass(+p.price, +p.cost) : autoClass(+it.price, +it.cost); };
-  return {rates, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
+  const share = saved.share || COMM_SHARE;
+  const shareAt = on => share.filter(s => s.from <= on).sort((a, b) => b.from.localeCompare(a.from))[0] || {pct: COMM_SHARE[0].pct, on: "off"};
+  const covers = (st, it, cost) => !isConsigned(it) && st.on !== "off" && +cost > 0 && (st.on === "all" || isPaddle(d.P.get(it.pid)));
+  return {rates, share, shareAt, covers, dayOff: saved.dayOff ?? null, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
 }
 async function saveCommission(change) {
-  const id = await uuidFrom("staff-commission"), {rates, classes, daily, name} = {...(get(id)?.data || {}), ...change};
-  return put("cash", {type: "staffcomm", ...(rates ? {rates} : {}), ...(classes ? {classes} : {}), ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
+  const id = await uuidFrom("staff-commission"), {rates, classes, daily, name, share, dayOff} = {...(get(id)?.data || {}), ...change};
+  return put("cash", {type: "staffcomm", ...(rates ? {rates} : {}), ...(classes ? {classes} : {}), ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), ...(share ? {share} : {}), ...(dayOff == null ? {} : {dayOff}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
 }
 /* the day each sale became fully paid ("" = still owed). Utang payments clear a customer's oldest sales first, same as the utang list */
 function paidDates(d) {
@@ -649,8 +661,12 @@ function paidDates(d) {
 function staffComm(from, to) {
   const d = derive(), C = commission(), paidOn = paidDates(d), inR = x => (!from || x >= from) && (!to || x <= to);
   const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0, lines: []};
-  for (const k of Object.keys(COMM_RATES)) r.classes[k] = {sales: 0, comm: 0};
-  const lineOf = (s, it, qty) => { const k = C.classOf(it), sales = r2(qty * it.price * paidRatio(s, it)); return {k, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: r2(sales * C.rates[k] / 100)}; };
+  for (const k of ["S", ...Object.keys(COMM_RATES)]) r.classes[k] = {sales: 0, comm: 0};
+  // on: the day the sale counts, which picks the rule. A discount lowers the commission by the same percent as the price.
+  const lineOf = (s, it, qty, on) => {
+    const ratio = paidRatio(s, it), sales = r2(qty * it.price * ratio), st = C.shareAt(on), sh = C.covers(st, it, it.cost), k = sh ? "S" : C.classOf(it);
+    return {k, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: sh ? r2(shareAmount(+it.price, +it.cost, st.pct) * qty * ratio) : r2(sales * C.rates[k] / 100)};
+  };
   const count = (s, l, sign, date) => {
     r.lines.push({date, k: l.k, name: l.name, qty: l.qty, sales: r2(sign * l.sales), comm: r2(sign * l.comm), back: sign < 0});
     const id = s.byId || s.by || "?", p = r.people.get(id) || {by: s.by || "Unknown", sales: 0, comm: 0}; r.people.set(id, p);
@@ -660,11 +676,11 @@ function staffComm(from, to) {
   for (const s of d.sales) {
     if (!s.byId || (s.byId === S.user?.id && !s.commStaff)) continue; // commStaff: the owner entered it but gives staff the commission
     const on = paidOn.get(s.id);
-    for (const it of s.items || []) { const l = lineOf(s, it, +it.qty || 0);
-      if (!on) { const l2 = lineOf(s, it, (+it.qty || 0) - d.returnedQty(s.id, it.pid, it.v)); r.waiting = r2(r.waiting + l2.comm); r.waitingSales = r2(r.waitingSales + l2.sales); }
+    for (const it of s.items || []) { const l = lineOf(s, it, +it.qty || 0, on || today());
+      if (!on) { const l2 = lineOf(s, it, (+it.qty || 0) - d.returnedQty(s.id, it.pid, it.v), today()); r.waiting = r2(r.waiting + l2.comm); r.waitingSales = r2(r.waitingSales + l2.sales); }
       else if (inR(on)) count(s, l, 1, on); }
     if (on) for (const rt of d.retBySale.get(s.id) || []) if (inR(rt.date > on ? rt.date : on))
-      for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0), -1, rt.date > on ? rt.date : on); }
+      for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0, on), -1, rt.date > on ? rt.date : on); }
   }
   r.lines.sort((a, b) => a.date.localeCompare(b.date));
   r.people = [...r.people.values()].filter(p => p.sales || p.comm).sort((a, b) => b.comm - a.comm);
@@ -679,11 +695,16 @@ function attendance(from, to) {
   return [...days.values()].map(r => ({...r, hours: (r.last - r.first) / 36e5})).sort((a, b) => b.date.localeCompare(a.date) || a.by.localeCompare(b.by));
 }
 /* staff pay for one 15-day period: days worked x daily rate + commission, and how much of it is still owed.
-   A day counts as worked if staff saved anything in the app that day, until the owner taps it to change it. */
+   A day the owner tapped is what they set. Otherwise it counts as worked if staff saved anything in the app that day, or,
+   once the weekly day off is set (0 Sunday to 6 Saturday), on every other day up to today. */
 function staffPay(h) {
   const d = derive(), key = h.from + "|" + today(), cache = d.staffPays || (d.staffPays = new Map()); if (cache.has(key)) return cache.get(key);
   const C = commission(), r = staffComm(h.from, h.to), set = payDays(h.from), seen = new Set(attendance(h.from, h.to).map(x => x.date)), days = [];
-  for (let n = dayNo(h.from); n <= dayNo(h.to); n++) { const on = dayStr(n); days.push({d: on, v: on in set ? +set[on] : seen.has(on) ? 1 : 0, wd: "SMTWTFS"[new Date(n * 864e5).getUTCDay()], later: on > today()}); }
+  for (let n = dayNo(h.from); n <= dayNo(h.to); n++) {
+    const on = dayStr(n), wk = new Date(n * 864e5).getUTCDay(), later = on > today();
+    const usual = seen.has(on) || (C.dayOff != null && wk !== C.dayOff && !later);
+    days.push({d: on, v: on in set ? +set[on] : usual ? 1 : 0, wd: "SMTWTFS"[wk], later});
+  }
   const worked = days.reduce((t, x) => t + x.v, 0), salary = r2(worked * C.daily), comm = Math.max(0, r.total), total = r2(salary + comm);
   const paid = d.expenses.filter(e => e.payFor === h.from), paidSum = r2(paid.reduce((t, e) => t + (+e.amount || 0), 0));
   // a payment made after the 15 days ended settles them, even if the amount was rounded; one made earlier leaves what was earned since
@@ -809,6 +830,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, shareAmount, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
