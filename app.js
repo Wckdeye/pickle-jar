@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "4.1.1";
+const VERSION = "4.2.1";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -310,7 +310,7 @@ function render() {
     return authScreen("in", authShown = U.authMsg || "");
   }
   if (!["owner", "staff"].includes(S.member?.role)) return pendingScreen();
-  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash", "profit", "attendance"].includes(U.sub)) U.sub = null;
+  if (!isOwner() && ["expenses", "purchases", "team", "settings", "import", "consign", "cash", "profit", "staffcomm", "attendance"].includes(U.sub)) U.sub = null;
   const D = PJ.derive();
   const tabs = [["home", "Home", "home"], ["stock", "Stock", "box"], ["sell", "Sell", "cart"], ["utang", "Utang", "hand"], ["more", "More", "more"]];
   const cartN = U.cart.items.reduce((t, i) => t + i.qty, 0);
@@ -430,6 +430,7 @@ function screen(D) {
   if (U.sub === "count") return countScreen(D);
   if (U.sub === "cash") return cashScreen(D);
   if (U.sub === "profit") return profitScreen(D);
+  if (U.sub === "staffcomm") return staffCommScreen(D);
   if (U.sub === "attendance") return attendanceScreen(D);
   if (U.sub === "tags") return tagsScreen(D);
   if (U.tab === "sell") return sellScreen(D);
@@ -1380,7 +1381,7 @@ function moreScreen(D) {
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed for other people's items` : "Other people's items you sell")])}
     ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`), item("profit", "receipt", "Profit report", "Cost, profit and commission every 15 days"), act("collect", "hand", "Collect cash", "Take cash from the drawer, leave some for change"), act("count-cash", "receipt", "Count cash", "Check the drawer against the app")])
       : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it")])}
-    ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("attendance", "home", "Attendance", "Days and hours every 15 days"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
+    ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("staffcomm", "receipt", "Staff pay", "Daily salary and commission every 15 days"), item("attendance", "home", "Attendance", "Days and hours every 15 days"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}</div>
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
@@ -1433,7 +1434,7 @@ function expenseSheet(e) {
     $$("[data-c]", b).forEach(x => x.onclick = () => { cat = x.dataset.c; $$("[data-c]", b).forEach(y => y.setAttribute("aria-pressed", y === x)); });
     $$("[data-m]", b).forEach(x => x.onclick = () => { method = x.dataset.m; $$("[data-m]", b).forEach(y => y.setAttribute("aria-pressed", y === x)); });
     $("#ex-ok", b).onclick = async () => { const amount = r2(num($("#ex-a", b).value)); if (amount <= 0) return $("#ex-err", b).textContent = "Enter the amount.";
-      await PJ.put("expense", {amount, category: cat, method, notes: $("#ex-n", b).value.trim(), date: $("#ex-d", b).value || today(), at: e?.at || new Date().toISOString()}, e?.id); closeSheet(); toast("Expense saved"); };
+      await PJ.put("expense", {amount, category: cat, method, notes: $("#ex-n", b).value.trim(), date: $("#ex-d", b).value || today(), at: e?.at || new Date().toISOString(), ...(e?.payFor ? {payFor: e.payFor} : {})}, e?.id); closeSheet(); toast("Expense saved"); };
     if ($("#ex-del", b)) $("#ex-del", b).onclick = async () => { await PJ.remove(e.id); closeSheet(); toast("Deleted"); };
   });
 }
@@ -2080,6 +2081,79 @@ function rateSheet() {
   });
 }
 
+/* ---- staff pay (owner): days worked x daily rate + commission, every 15 days ---- */
+const COMM_NAMES = {A: "Class A", B: "Class B", C: "Class C", K: "Consigned"};
+// a day counts as worked if staff saved anything in the app that day, until the owner taps it to change it
+function staffPay(h) {
+  const C = PJ.commission(), r = PJ.staffComm(h.from, h.to), set = PJ.payDays(h.from), seen = new Set(attendance(h.from, h.to).map(x => x.date)), days = [];
+  for (let t = Date.parse(h.from + "T00:00:00Z"); t <= Date.parse(h.to + "T00:00:00Z"); t += 864e5) { const d = new Date(t).toISOString().slice(0, 10); days.push({d, v: d in set ? +set[d] : seen.has(d) ? 1 : 0, wd: "SMTWTFS"[new Date(t).getUTCDay()], later: d > today()}); }
+  const worked = days.reduce((t, x) => t + x.v, 0), salary = r2(worked * C.daily);
+  return {C, r, days, worked, salary, total: r2(salary + Math.max(0, r.total)), paid: PJ.derive().expenses.filter(e => e.payFor === h.from)};
+}
+const dayCount = n => `${n} day${n === 1 ? "" : "s"}`;
+function staffCommScreen() {
+  const k = U.prK || 0, h = PJ.period(today(), k), {C, r, days, worked, salary, total, paid} = staffPay(h), D = PJ.derive();
+  const noCost = C.saved ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length, paidSum = r2(paid.reduce((t, e) => t + +e.amount, 0));
+  return `${subHead("Staff pay", `<button class="btn" data-act="share-comm">${ic("share")} Share</button>`)}
+    ${halfNav(h, k, "prk")}
+    <section class="hero"><div class="eyebrow">Total pay</div><div class="big">${peso(total)}</div>
+      <div class="muted" style="font-size:13px">${peso(salary)} salary + ${peso(Math.max(0, r.total))} commission</div></section>
+    ${paid.length ? `<p class="note" style="margin:0"><span class="badge ok">Paid</span> ${peso(paidSum)}, recorded in Expenses.${Math.abs(paidSum - total) > 0.004 ? ` The total above is now ${peso(Math.abs(r2(total - paidSum)))} ${total > paidSum ? "more" : "less"}.` : ""}</p>`
+      : total > 0 ? `<button class="btn ${k ? "primary" : ""} block" data-act="pay-staff">Record as paid</button>` : ""}
+    <section class="card"><div class="section-h"><h2>Days worked</h2><button class="link" data-act="daily-rate">${peso(C.daily)} a day</button></div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px">${days.map(x => `<button class="chip" data-payday="${x.d}" data-v="${x.v}" ${x.later ? "disabled" : ""} aria-pressed="${x.v > 0}" aria-label="${fdate(x.d)}: ${x.v === 1 ? "worked" : x.v ? "half day" : "not worked"}" style="flex-direction:column;justify-content:center;min-height:56px;padding:4px;gap:0;line-height:1.25;text-align:center;${x.later ? "opacity:.4" : ""}"><span style="display:block;font-size:12px">${x.wd} ${+x.d.slice(8)}</span><b style="display:block;font-size:13px">${x.v === 1 ? "Full" : x.v ? "Half" : "Off"}</b></button>`).join("")}</div>
+      <p class="note" style="margin:10px 0 0"><b>${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}.</b> Tap a day to change it: full, half, off. Days with staff activity in the app start as full, the rest as off, so check them before paying.</p></section>
+    <section class="card"><div class="section-h"><h2>Commission</h2><button class="link" data-act="comm-classes">Rates and items</button></div>
+      <div class="list">${Object.keys(COMM_NAMES).map(c => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block">${COMM_NAMES[c]} · ${r.rates[c]}%</span><span class="s">${peso(r.classes[c].sales)} sold</span></span><span class="amt">${peso(r.classes[c].comm)}</span></div>`).join("")}</div>
+      ${r.people.length > 1 ? `<p class="note" style="margin:10px 0 0">By account: ${r.people.map(p => `${esc(p.by)} ${peso(p.comm)}`).join(", ")}.</p>` : ""}</section>
+    ${r.waiting > 0 ? `<p class="note" style="margin:0"><b class="warn">Waiting:</b> ${peso(r.waiting)} more commission once ${peso(r.waitingSales)} of utang sales is fully paid.</p>` : ""}
+    ${r.total < 0 ? `<p class="note" style="margin:0"><b class="warn">Check:</b> returns were more than sales, so commission is ₱0 here, not ${peso(r.total)}.</p>` : ""}
+    ${noCost ? `<p class="note" style="margin:0"><b class="warn">Check:</b> ${noCost} item${noCost > 1 ? "s have" : " has"} no cost, so ${noCost > 1 ? "they're" : "it's"} in Class B for now. Set the class under Rates and items.</p>` : ""}
+    <p class="note" style="margin:0">Commission is a percent of the price the customer paid, after discounts, on every sale saved by staff. Your own sales don't count. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
+}
+function shareComm() {
+  const h = PJ.period(today(), U.prK || 0), {C, r, worked, salary, total} = staffPay(h), D = PJ.derive();
+  shareText(`${D.settings.shopName} — staff pay\n${halfLabel(h)}, ${h.to.slice(0, 4)}${U.prK ? "" : " (so far)"}\n\nSalary: ${dayCount(worked)} × ${peso(C.daily)} = ${peso(salary)}\n${Object.keys(COMM_NAMES).filter(c => r.classes[c].sales).map(c => `${COMM_NAMES[c]}: ${peso(r.classes[c].sales)} × ${r.rates[c]}% = ${peso(r.classes[c].comm)}`).join("\n")}\nCommission: ${peso(Math.max(0, r.total))}\nTotal pay: ${peso(total)}`, "Staff pay");
+}
+function dailySheet() {
+  openSheet("Daily salary", `<p class="note" style="margin-top:-6px">For one full day. It applies to every period, past ones too. Staff can't see this.</p>
+    <div class="field"><label for="dr-p">Pay per day</label><input class="in-text num" id="dr-p" inputmode="decimal" value="${PJ.commission().daily}"></div>
+    <div class="err" id="dr-e"></div><button class="btn primary block" id="dr-s">Save</button>`, b => {
+    $("#dr-s", b).onclick = async () => { const v = r2(num($("#dr-p", b).value)); if (v <= 0) return $("#dr-e", b).textContent = "Enter the pay per day."; await PJ.saveCommission({daily: v}); closeSheet(); toast("Daily salary saved"); };
+  });
+}
+async function tapPayDay(d, v) { const h = PJ.period(today(), U.prK || 0); await PJ.savePayDays(h.from, {...PJ.payDays(h.from), [d]: v === 1 ? 0.5 : v ? 0 : 1}); }
+function payStaffSheet() {
+  const k = U.prK || 0, h = PJ.period(today(), k), {total, worked} = staffPay(h); let method = "Cash";
+  openSheet("Record staff pay", `<p class="note" style="margin-top:-6px">${halfLabel(h)}, ${dayCount(worked)}.${k ? "" : " <b class=\"warn\">These 15 days aren't finished yet.</b>"} This adds a Salaries expense to these 15 days, so your net profit is right.</p>
+    <div class="field"><label for="ps-a">Amount</label><input class="in-text in-money" id="ps-a" inputmode="decimal" value="${total}"></div>
+    <div class="lbl" style="margin-bottom:6px">Paid with</div><div class="seg" style="margin-bottom:12px">${PJ.MONEY.map(m => `<button class="chip" data-m="${m}" aria-pressed="${m === method}">${ACCT_SHORT(m)}</button>`).join("")}</div>
+    <div class="err" id="ps-e"></div><button class="btn primary block" id="ps-s">Save</button>`, b => {
+    $$("[data-m]", b).forEach(x => x.onclick = () => { method = x.dataset.m; $$("[data-m]", b).forEach(y => y.setAttribute("aria-pressed", y === x)); });
+    // dated inside the period so the profit report matches; "at" is now, so the drawer goes down when it was really paid
+    $("#ps-s", b).onclick = async () => { const amount = r2(num($("#ps-a", b).value)); if (amount <= 0) return $("#ps-e", b).textContent = "Enter the amount."; $("#ps-s", b).disabled = true;
+      await PJ.put("expense", {amount, category: "Salaries", method, notes: `Staff pay ${halfLabel(h)}`, date: h.to < today() ? h.to : today(), at: new Date().toISOString(), payFor: h.from}); closeSheet(); toast("Staff pay recorded"); };
+  });
+}
+function commClassSheet() {
+  const D = PJ.derive(), C = PJ.commission();
+  const items = D.products.filter(p => (+p.price > 0 || C.map[p.id])).map(p => ({p, c: C.classOf({pid: p.id})})).sort((a, b) => a.c.localeCompare(b.c) || (a.p.name || "").localeCompare(b.p.name || ""));
+  const names = new Map(); for (const {p} of items) names.set(p.name, (names.get(p.name) || 0) + 1);
+  const label = p => p.name + (names.get(p.name) > 1 ? ` (${[p.brand, p.model].filter(Boolean).join(" ") || peso(p.price)})` : "");
+  openSheet("Rates and items", `<p class="note" style="margin-top:-6px">Percent of the selling price. Changes apply to every period, past ones too.${C.saved ? "" : " The app sorted your items by their margin: 30% and up is A, 12% and up is B, the rest is C. Saving keeps them where they are, even if a cost or price changes later."}</p>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${Object.keys(COMM_NAMES).map(c => `<div class="field"><label for="cc-${c}">${COMM_NAMES[c]}</label><input class="in-text num" id="cc-${c}" inputmode="decimal" value="${C.rates[c]}"></div>`).join("")}</div>
+    <div class="list">${items.map(({p, c}) => `<div class="li" style="padding:8px 0"><span class="grow"><span class="t" style="display:block">${esc(label(p))}</span><span class="s">${peso(p.price)}${C.saved && !C.isSet(p.id) ? " · new" : ""}</span></span><select class="in-text" data-cc="${p.id}" aria-label="Class for ${esc(label(p))}" style="width:76px;flex:none">${["A", "B", "C"].map(x => `<option ${x === c ? "selected" : ""}>${x}</option>`).join("")}</select></div>`).join("")}</div>
+    <div class="err" id="cc-e"></div><button class="btn primary block" id="cc-s" style="margin-top:12px">Save</button>
+    <button class="btn block" id="cc-share" style="margin-top:8px">${ic("share")} Share the list with staff</button>
+    <p class="note">The shared list shows items, classes and rates only, never your cost.</p>`, b => {
+    const read = () => { const rates = {}; for (const c of Object.keys(COMM_NAMES)) { const t = $("#cc-" + c, b).value.trim(), v = num(t); if (t === "" || v < 0 || v > 100) { $("#cc-e", b).textContent = `Enter a number from 0 to 100 for ${COMM_NAMES[c]}.`; return null; } rates[c] = v; }
+      $("#cc-e", b).textContent = ""; return {rates, classes: Object.fromEntries($$("[data-cc]", b).map(x => [x.dataset.cc, x.value]))}; };
+    $("#cc-s", b).onclick = async () => { const v = read(); if (!v) return; await PJ.saveCommission(v); closeSheet(); toast("Commission saved"); };
+    $("#cc-share", b).onclick = () => { const v = read(); if (!v) return;
+      shareText(`${D.settings.shopName} — commission rates\n\n${["A", "B", "C"].map(c => `${COMM_NAMES[c]} (${v.rates[c]}%)\n${[...new Set(items.filter(i => v.classes[i.p.id] === c).map(i => label(i.p)))].map(n => "• " + n).join("\n")}`).join("\n\n")}\n\nConsigned items: ${v.rates.K}%`, "Commission rates"); };
+  });
+}
+
 /* ---- attendance (owner): read from the sales, returns, counts and closings each person already saves with their name and time ---- */
 const hrs = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`; };
 function attendance(from, to) { // one row per person per day
@@ -2407,6 +2481,11 @@ function bind(D) {
   $$("[data-prgo]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = +b.dataset.prgo; render(); window.scrollTo(0, 0); });
   $$("[data-prall]").forEach(b => b.onclick = () => { U.prAll = !!b.dataset.prall; render(); });
   $$("[data-act=share-profit]").forEach(b => b.onclick = shareProfit);
+  $$("[data-act=daily-rate]").forEach(b => b.onclick = dailySheet);
+  $$("[data-act=pay-staff]").forEach(b => b.onclick = payStaffSheet);
+  $$("[data-payday]").forEach(b => b.onclick = () => tapPayDay(b.dataset.payday, +b.dataset.v));
+  $$("[data-act=share-comm]").forEach(b => b.onclick = shareComm);
+  $$("[data-act=comm-classes]").forEach(b => b.onclick = commClassSheet);
   $$("[data-act=set-rate]").forEach(b => b.onclick = rateSheet);
   $$("[data-act=last-report]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = 1; U.sub = "profit"; render(); });
   $$("[data-act=count-cash]").forEach(b => b.onclick = () => countCashSheet());
