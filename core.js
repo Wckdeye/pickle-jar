@@ -584,6 +584,62 @@ function profit(from, to) {
   return r;
 }
 
+/* ---------- staff commission (owner only) ----------
+   A percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
+   Classes: A good margin, B standard, C thin margin, K consigned. Until the owner saves the classes, and for new products, the class comes from the margin. */
+const COMM_RATES = {A: 5, B: 2, C: 1, K: 2};
+const isConsigned = (it, P) => !!(it.consign || String(it.pid || "").startsWith("c:") || P.get(it.pid)?.consign);
+function autoClass(price, cost) { if (!(cost > 0) || !(price > 0)) return "B"; const m = (price - cost) / price * 100; return m >= 30 ? "A" : m >= 12 ? "B" : "C"; }
+function commission() {
+  const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, map = saved.classes || {};
+  const rates = {...COMM_RATES, ...(saved.rates || {})};
+  const classOf = it => { if (isConsigned(it, d.P)) return "K"; if (map[it.pid]) return map[it.pid]; const p = d.P.get(it.pid); return p ? autoClass(+p.price, +p.cost) : autoClass(+it.price, +it.cost); };
+  return {rates, classOf, saved: !!saved.id, isSet: pid => !!map[pid], map};
+}
+async function saveCommission(rates, classes) {
+  return put("cash", {type: "staffcomm", rates, classes, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("staff-commission"));
+}
+/* the day each sale became fully paid ("" = still owed). Utang payments clear a customer's oldest sales first, same as the utang list */
+function paidDates(d) {
+  const out = new Map(), utangBack = s => (d.retBySale.get(s.id) || []).filter(rt => +rt.toUtang > 0);
+  for (const s of d.sales) out.set(s.id, r2((+s.total || 0) - (+s.paid || 0)) > 0 ? "" : s.date);
+  for (const c of d.customers) {
+    const pays = [...c.payments].sort((a, b) => (a.date || "").localeCompare(b.date || "")); let need = 0;
+    for (const s of [...c.sales].sort((a, b) => (a.at || a.date || "").localeCompare(b.at || b.date || ""))) {
+      if (out.get(s.id)) continue;
+      const back = utangBack(s), due = r2(s.total - (s.paid || 0) - back.reduce((t, rt) => t + +rt.toUtang, 0));
+      let on = back.reduce((m, rt) => rt.date > m ? rt.date : m, s.date);
+      if (due > 0) { need = r2(need + due); let got = 0, hit = ""; for (const p of pays) { got = r2(got + (+p.amount || 0)); if (got >= need) { hit = p.date; break; } } if (!hit) continue; if (hit > on) on = hit; }
+      out.set(s.id, on);
+    }
+  }
+  return out;
+}
+/* commission earned in a date range: a sale counts on the day it's fully paid, a return comes off on the day it came back */
+function staffComm(from, to) {
+  const d = derive(), C = commission(), paidOn = paidDates(d), inR = x => (!from || x >= from) && (!to || x <= to);
+  const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0};
+  for (const k of Object.keys(COMM_RATES)) r.classes[k] = {sales: 0, comm: 0};
+  // a discount comes off the shop's own items, never a consigned one
+  const paidShare = (s, it) => { if (isConsigned(it, d.P)) return 1; let own = 0, cons = 0; for (const i of s.items || []) if (isConsigned(i, d.P)) cons += i.qty * i.price; else own += i.qty * i.price; return own ? ((+s.total || 0) - cons) / own : 1; };
+  const lineOf = (s, it, qty) => { const k = C.classOf(it), sales = r2(qty * it.price * paidShare(s, it)); return {k, sales, comm: r2(sales * C.rates[k] / 100)}; };
+  const count = (s, l, sign) => {
+    const id = s.byId || s.by || "?", p = r.people.get(id) || {by: s.by || "Unknown", sales: 0, comm: 0}; r.people.set(id, p);
+    for (const o of [r.classes[l.k], p]) { o.sales = r2(o.sales + sign * l.sales); o.comm = r2(o.comm + sign * l.comm); }
+    r.sales = r2(r.sales + sign * l.sales); r.total = r2(r.total + sign * l.comm);
+  };
+  for (const s of d.sales) {
+    const on = paidOn.get(s.id);
+    for (const it of s.items || []) { const l = lineOf(s, it, +it.qty || 0);
+      if (!on) { const l2 = lineOf(s, it, (+it.qty || 0) - d.returnedQty(s.id, it.pid, it.v)); r.waiting = r2(r.waiting + l2.comm); r.waitingSales = r2(r.waitingSales + l2.sales); }
+      else if (inR(on)) count(s, l, 1); }
+    if (on) for (const rt of d.retBySale.get(s.id) || []) if (inR(rt.date > on ? rt.date : on))
+      for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0), -1); }
+  }
+  r.people = [...r.people.values()].filter(p => p.sales || p.comm).sort((a, b) => b.comm - a.comm);
+  return r;
+}
+
 /* landed cost: spread shipping + other costs across a restock's items */
 function landed(pu) {
   const items = pu.items || [];
@@ -665,6 +721,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, staffComm, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
