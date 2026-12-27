@@ -611,11 +611,11 @@ function commission() {
   const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, map = saved.classes || {};
   const rates = {...COMM_RATES, ...(saved.rates || {})};
   const classOf = it => { if (isConsigned(it)) return "K"; if (map[it.pid]) return map[it.pid]; const p = d.P.get(it.pid); return p ? autoClass(+p.price, +p.cost) : autoClass(+it.price, +it.cost); };
-  return {rates, daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
+  return {rates, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0, classOf, saved: !!saved.classes, isSet: pid => !!map[pid], map};
 }
 async function saveCommission(change) {
-  const id = await uuidFrom("staff-commission"), {rates, classes, daily} = {...(get(id)?.data || {}), ...change};
-  return put("cash", {type: "staffcomm", ...(rates ? {rates} : {}), ...(classes ? {classes} : {}), ...(daily == null ? {} : {daily}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
+  const id = await uuidFrom("staff-commission"), {rates, classes, daily, name} = {...(get(id)?.data || {}), ...change};
+  return put("cash", {type: "staffcomm", ...(rates ? {rates} : {}), ...(classes ? {classes} : {}), ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
 }
 /* the day each sale became fully paid ("" = still owed). Utang payments clear a customer's oldest sales first, same as the utang list */
 function paidDates(d) {
@@ -636,10 +636,11 @@ function paidDates(d) {
 /* what the staff earned in commission in a date range (sales saved by the owner count only if the owner says so): a sale counts on the day it's fully paid, a return comes off on the day it came back */
 function staffComm(from, to) {
   const d = derive(), C = commission(), paidOn = paidDates(d), inR = x => (!from || x >= from) && (!to || x <= to);
-  const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0};
+  const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0, lines: []};
   for (const k of Object.keys(COMM_RATES)) r.classes[k] = {sales: 0, comm: 0};
-  const lineOf = (s, it, qty) => { const k = C.classOf(it), sales = r2(qty * it.price * paidRatio(s, it)); return {k, sales, comm: r2(sales * C.rates[k] / 100)}; };
-  const count = (s, l, sign) => {
+  const lineOf = (s, it, qty) => { const k = C.classOf(it), sales = r2(qty * it.price * paidRatio(s, it)); return {k, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: r2(sales * C.rates[k] / 100)}; };
+  const count = (s, l, sign, date) => {
+    r.lines.push({date, k: l.k, name: l.name, qty: l.qty, sales: r2(sign * l.sales), comm: r2(sign * l.comm), back: sign < 0});
     const id = s.byId || s.by || "?", p = r.people.get(id) || {by: s.by || "Unknown", sales: 0, comm: 0}; r.people.set(id, p);
     for (const o of [r.classes[l.k], p]) { o.sales = r2(o.sales + sign * l.sales); o.comm = r2(o.comm + sign * l.comm); }
     r.sales = r2(r.sales + sign * l.sales); r.total = r2(r.total + sign * l.comm);
@@ -649,10 +650,11 @@ function staffComm(from, to) {
     const on = paidOn.get(s.id);
     for (const it of s.items || []) { const l = lineOf(s, it, +it.qty || 0);
       if (!on) { const l2 = lineOf(s, it, (+it.qty || 0) - d.returnedQty(s.id, it.pid, it.v)); r.waiting = r2(r.waiting + l2.comm); r.waitingSales = r2(r.waitingSales + l2.sales); }
-      else if (inR(on)) count(s, l, 1); }
+      else if (inR(on)) count(s, l, 1, on); }
     if (on) for (const rt of d.retBySale.get(s.id) || []) if (inR(rt.date > on ? rt.date : on))
-      for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0), -1); }
+      for (const it of rt.items || []) { const si = (s.items || []).find(x => x.pid === it.pid && (x.v || "") === (it.v || "")); if (si) count(s, lineOf(s, si, +it.qty || 0), -1, rt.date > on ? rt.date : on); }
   }
+  r.lines.sort((a, b) => a.date.localeCompare(b.date));
   r.people = [...r.people.values()].filter(p => p.sales || p.comm).sort((a, b) => b.comm - a.comm);
   return r;
 }
