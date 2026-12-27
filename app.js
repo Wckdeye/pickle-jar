@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "4.2.0";
+const VERSION = "4.3.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2090,6 +2090,7 @@ const dayCount = n => `${n} day${n === 1 ? "" : "s"}`;
 function staffCommScreen() {
   const k = U.prK || 0, h = PJ.period(today(), k), {C, r, days, worked, salary, total, paid} = staffPay(h), D = PJ.derive();
   const noCost = C.saved ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length, paidSum = r2(paid.reduce((t, e) => t + +e.amount, 0));
+  const mine = D.sales.filter(s => s.byId === S.user.id && s.date >= h.from && s.date <= h.to);
   return `${subHead("Staff pay", `<button class="btn" data-act="share-comm">${ic("share")} Share</button>`)}
     ${halfNav(h, k, "prk")}
     <section class="hero"><div class="eyebrow">Total pay</div><div class="big">${peso(total)}</div>
@@ -2102,10 +2103,12 @@ function staffCommScreen() {
     <section class="card"><div class="section-h"><h2>Commission</h2><button class="link" data-act="comm-classes">Rates and items</button></div>
       <div class="list">${Object.keys(COMM_NAMES).map(c => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block">${COMM_NAMES[c]} · ${r.rates[c]}%</span><span class="s">${peso(r.classes[c].sales)} sold</span></span><span class="amt">${peso(r.classes[c].comm)}</span></div>`).join("")}</div>
       ${r.people.length > 1 ? `<p class="note" style="margin:10px 0 0">By account: ${r.people.map(p => `${esc(p.by)} ${peso(p.comm)}`).join(", ")}.</p>` : ""}</section>
+    ${mine.length ? `<section class="card"><div class="section-h"><h2>Sales you entered</h2></div><p class="note" style="margin:0 0 4px">These don't earn commission unless you add them, for example when staff made the sale and you typed it in.</p>
+      <div class="list">${mine.map(s => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${esc((s.items || []).map(i => (i.qty > 1 ? i.qty + "× " : "") + i.name).join(", "))}</span><span class="s">${fdate(s.date)} · ${peso(s.total)}</span></span><button class="chip" data-commsale="${s.id}" aria-pressed="${!!s.commStaff}">${s.commStaff ? "Added" : "Add"}</button></div>`).join("")}</div></section>` : ""}
     ${r.waiting > 0 ? `<p class="note" style="margin:0"><b class="warn">Waiting:</b> ${peso(r.waiting)} more commission once ${peso(r.waitingSales)} of utang sales is fully paid.</p>` : ""}
     ${r.total < 0 ? `<p class="note" style="margin:0"><b class="warn">Check:</b> returns were more than sales, so commission is ₱0 here, not ${peso(r.total)}.</p>` : ""}
     ${noCost ? `<p class="note" style="margin:0"><b class="warn">Check:</b> ${noCost} item${noCost > 1 ? "s have" : " has"} no cost, so ${noCost > 1 ? "they're" : "it's"} in Class B for now. Set the class under Rates and items.</p>` : ""}
-    <p class="note" style="margin:0">Commission is a percent of the price the customer paid, after discounts, on every sale saved by staff. Your own sales don't count. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
+    <p class="note" style="margin:0">Commission is a percent of the price the customer paid, after discounts, on every sale saved by staff. Sales you entered count only if you add them. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
 }
 function shareComm() {
   const h = PJ.period(today(), U.prK || 0), {C, r, worked, salary, total} = staffPay(h), D = PJ.derive();
@@ -2477,6 +2480,7 @@ function bind(D) {
   $$("[data-prgo]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = +b.dataset.prgo; render(); window.scrollTo(0, 0); });
   $$("[data-prall]").forEach(b => b.onclick = () => { U.prAll = !!b.dataset.prall; render(); });
   $$("[data-act=share-profit]").forEach(b => b.onclick = shareProfit);
+  $$("[data-commsale]").forEach(b => b.onclick = async () => { const rec = PJ.get(b.dataset.commsale); if (rec) await PJ.put("sale", {...rec.data, commStaff: !rec.data.commStaff}, rec.id); });
   $$("[data-act=daily-rate]").forEach(b => b.onclick = dailySheet);
   $$("[data-act=pay-staff]").forEach(b => b.onclick = payStaffSheet);
   $$("[data-payday]").forEach(b => b.onclick = () => tapPayDay(b.dataset.payday, +b.dataset.v));

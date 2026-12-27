@@ -633,7 +633,7 @@ function paidDates(d) {
   }
   return out;
 }
-/* what the staff earned in commission in a date range (sales saved by the owner don't count): a sale counts on the day it's fully paid, a return comes off on the day it came back */
+/* what the staff earned in commission in a date range (sales saved by the owner count only if the owner says so): a sale counts on the day it's fully paid, a return comes off on the day it came back */
 function staffComm(from, to) {
   const d = derive(), C = commission(), paidOn = paidDates(d), inR = x => (!from || x >= from) && (!to || x <= to);
   const r = {rates: C.rates, classes: {}, people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0};
@@ -645,7 +645,7 @@ function staffComm(from, to) {
     r.sales = r2(r.sales + sign * l.sales); r.total = r2(r.total + sign * l.comm);
   };
   for (const s of d.sales) {
-    if (!s.byId || s.byId === S.user?.id) continue;
+    if (!s.byId || (s.byId === S.user?.id && !s.commStaff)) continue; // commStaff: the owner entered it but gives staff the commission
     const on = paidOn.get(s.id);
     for (const it of s.items || []) { const l = lineOf(s, it, +it.qty || 0);
       if (!on) { const l2 = lineOf(s, it, (+it.qty || 0) - d.returnedQty(s.id, it.pid, it.v)); r.waiting = r2(r.waiting + l2.comm); r.waitingSales = r2(r.waitingSales + l2.sales); }
