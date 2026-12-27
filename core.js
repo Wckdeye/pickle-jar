@@ -298,6 +298,10 @@ function derive() {
   for (const pu of purchases) if (pu.status === "received") for (const it of pu.items || []) {
     add(it.pid, it.v, it.qty); mv(it.pid, {date: pu.date, qty: +it.qty, v: it.v || "", what: "Restock " + (pu.ref || ""), sub: pu.supplier || "", kind: "purchase", ref: pu.id});
   }
+  // staff devices never receive purchases (they hold costs), only the owner's list of which pieces came in
+  for (const r of list("setting")) if (r.data.type === "stockin" && !S.recs.has(r.data.purchase)) for (const it of r.data.items || []) {
+    add(it.pid, it.v, it.qty); mv(it.pid, {date: r.data.date, qty: +it.qty, v: it.v || "", what: "Stock in", sub: "", kind: "purchase", ref: r.data.purchase});
+  }
   const adjusts = list("adjust").map(r => ({id: r.id, ...r.data}));
   for (const a of adjusts) { add(a.pid, a.v, a.qty); mv(a.pid, {date: a.date, qty: +a.qty, v: a.v || "", what: a.reason || "Adjustment", sub: a.notes || "", kind: "adjust", ref: a.id}); }
 
@@ -376,6 +380,8 @@ function derive() {
 
   // ---- cash ledger: every peso in or out, per account, with a time so closings can be checked ----
   const cashEntries = list("cash").map(r => ({id: r.id, ...r.data}));
+  // the commission rate sits with the cash records because staff devices never receive those
+  const commission = +cashEntries.find(c => c.type === "commission")?.rate || 0;
   const tOf = x => { const t = x.at ? Date.parse(x.at) : Date.parse((x.date || "1970-01-01") + "T12:00:00"); return isFinite(t) ? t : 0; };
   const ledger = [];
   const acct = m => MONEY.includes(m) ? m : "Cash";
@@ -428,7 +434,7 @@ function derive() {
 
   const counts = list("count").map(r => ({id: r.id, ...r.data})).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
   derived = {settings, counts, lots, products, P, isKit, stockOf, moves, purchases, adjusts, sales, allSales, returns, retBySale, returnedQty, payments, customers, saleLeft, expenses,
-    ledger, balances, cashTotal, capital, cashEntries, closings, checks,
+    ledger, balances, cashTotal, capital, cashEntries, closings, checks, commission, day1: sales.reduce((m, s) => s.date && s.date < m ? s.date : m, today()),
     payouts, consignors, consignDue: r2(consignors.reduce((t, c) => t + Math.max(0, c.due), 0)),
     preorders, openPre, deposits: r2(openPre.reduce((t, p) => t + (+p.deposit || 0), 0)),
     utang: r2(customers.reduce((t, c) => t + Math.max(0, c.owed), 0)), inv: {units, valueCost: r2(valueCost), valueRetail: r2(valueRetail), cUnits, cRetail: r2(cRetail), fUnits, fCost: r2(fCost)}};
@@ -511,6 +517,21 @@ function fifo(P, isKit, purchases, adjusts, sales, returns, SALE) {
   return lots;
 }
 
+/* The owner's stock-ins are purchase records, which staff never receive because they hold costs. For each one the owner's
+   device also keeps a "stockin" setting with only item, colour and quantity, so staff devices count the same stock.
+   Runs after a full sync; also covers older stock-ins, edits and undone ones. */
+async function shareStockIns() {
+  if (S.member?.role !== "owner") return;
+  const out = [];
+  for (const r of S.recs.values()) if (r.kind === "purchase") {
+    const id = await uuidFrom("stockin:" + r.id), cur = get(id);
+    if (r.deleted || r.data.status !== "received") { if (cur) await remove(id); continue; }
+    const data = {type: "stockin", purchase: r.id, date: r.data.date || "", items: (r.data.items || []).map(i => ({pid: i.pid, v: i.v || "", qty: +i.qty || 0}))};
+    if (!cur || JSON.stringify(canon(cur.data)) !== JSON.stringify(canon(data))) out.push({kind: "setting", id, data});
+  }
+  if (out.length) await putMany(out);
+}
+
 /* report for a date range [from, to] inclusive (YYYY-MM-DD) */
 function report(from, to) {
   const d = derive(); const inR = x => (!from || x >= from) && (!to || x <= to);
@@ -543,6 +564,23 @@ function report(from, to) {
   r.margin = r.sales ? r.gross / r.sales * 100 : 0;
   r.moneyIn = r2(Object.values(r.byMethod).reduce((a, b) => a + b, 0));
   r.top = [...r.byProduct.values()].filter(e => e.qty > 0).sort((a, b) => b.sales - a.sales);
+  return r;
+}
+
+/* 15-day periods counted from the shop's first sale (day 1). k = how many periods before the one holding `date`; n = its number, from 1 */
+const dayNo = d => { const [y, m, dd] = d.split("-").map(Number); return Math.round(Date.UTC(y, m - 1, dd) / 864e5); };
+const dayStr = n => new Date(n * 864e5).toISOString().slice(0, 10);
+function period(date, k = 0) {
+  const start = dayNo(derive().day1), n = Math.floor((dayNo(date) - start) / 15) - k;
+  return {from: dayStr(start + n * 15), to: dayStr(start + n * 15 + 14), n: n + 1};
+}
+/* owner's profit report: report() plus the commission and the things that would make the profit look too high */
+function profit(from, to) {
+  const d = derive(), r = report(from, to), inR = x => (!from || x >= from) && (!to || x <= to);
+  r.rate = d.commission; r.commission = r2(Math.max(0, r.net) * r.rate / 100); r.after = r2(r.net - r.commission);
+  r.noCost = new Set(d.sales.filter(s => inR(s.date)).flatMap(s => s.items || []).filter(i => !(+i.cost > 0)).map(i => i.name)).size;
+  r.unpaid = r2(d.sales.filter(s => inR(s.date)).reduce((t, s) => t + Math.max(0, d.saleLeft.get(s.id) || 0), 0));
+  r.overshort = r2(d.ledger.filter(m => m.group === "overshort" && inR(m.date)).reduce((t, m) => t + m.amt, 0));
   return r;
 }
 
@@ -627,6 +665,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, report, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
