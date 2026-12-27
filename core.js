@@ -601,7 +601,7 @@ function profit(from, to) {
 /* ---------- staff commission (owner only) ----------
    A percent of what the customer paid, by class. Kept in one "cash" record because staff devices never receive those.
    Classes: A good margin, B standard, C thin margin, K consigned. Until the owner saves the classes, and for new products, the class comes from the margin. */
-const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 320;
+const COMM_RATES = {A: 5, B: 2, C: 1, K: 2}, DAILY_PAY = 340;
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
 async function savePayDays(from, days) { return put("cash", {type: "paydays", from, days, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("paydays:" + from)); }
