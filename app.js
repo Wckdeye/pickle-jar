@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "3.14.1";
+const VERSION = "4.0.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -247,8 +247,8 @@ function authScreen(mode = "in", msg = "") {
   document.body.className = "no-nav";
   app.innerHTML = `<div class="auth">
     <div class="logo">${ic("jar")}</div>
-    <div class="eyebrow">Shop app</div>
-    <h1 style="margin:6px 0 8px">The Pickle Jar</h1>
+    <h1>The Pickle Jar</h1>
+    <p class="tagline" style="margin:8px 0 18px">Sealed for better play</p>
     <p class="note" style="margin:0 0 22px">${mode === "up" ? "Create your account. The first account becomes the owner. Staff accounts wait for the owner to approve them." : mode === "reset" ? "We'll email you a link to set a new password." : "Sign in to sell, check stock and track utang."}</p>
     <form id="af">
       ${mode === "up" ? `<div class="field"><label for="a-name">Your name</label><input class="in-text" id="a-name" autocomplete="name" required></div>` : ""}
@@ -259,7 +259,7 @@ function authScreen(mode = "in", msg = "") {
     </form>
     <div style="display:flex;justify-content:space-between;margin-top:14px">
       <button class="link" id="a-sw">${mode === "in" ? "Create an account" : "Back to sign in"}</button>
-      ${mode === "in" ? `<button class="link" id="a-rs" style="color:var(--muted)">Forgot password?</button>` : ""}
+      ${mode === "in" ? `<button class="link" id="a-rs" style="color:var(--ink)">Forgot password?</button>` : ""}
     </div></div>`;
   $("#a-sw").onclick = () => authScreen(mode === "in" ? "up" : "in");
   if ($("#a-rs")) $("#a-rs").onclick = () => authScreen("reset");
@@ -315,7 +315,7 @@ function render() {
     const off = U.offline || navigator.onLine === false || S.sync.state === "offline";
     app.innerHTML = `${header(D)}<main class="stack" id="main">${syncBanner()}${off && !PJ.isStore() && !U.needSignIn ? `<div class="offline">You're offline. Sales are saved on this device and will sync when the internet is back.</div>` : ""}${screen(D)}</main>
       ${onSell ? cartPanel(D) : ""}
-      <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}>${k === "sell" ? `<span class="pill">${ic(i)}</span>` : ic(i)}${l}</button>`).join("")}</div></nav>`;
+      <nav class="tabs" aria-label="Main"><div class="in">${tabs.map(([k, l, i]) => `<button data-tab="${k}" class="${k === "sell" ? "sellbtn" : ""}" ${U.tab === k ? 'aria-current="page"' : ""}><span class="pill">${ic(i)}</span>${l}</button>`).join("")}</div></nav>`;
   });
   if (renderedTab === U.tab + (U.sub || "")) window.scrollTo(0, y); else window.scrollTo(0, 0);
   renderedTab = U.tab + (U.sub || "");
@@ -331,7 +331,7 @@ function header(D) {
   const cls = busy ? "busy pending" : U.needSignIn ? "err" : off ? (n ? "pending" : "") : st.state === "err" ? "err" : n ? "pending" : st.state === "ok" ? "ok" : "";
   const txt = busy ? (store ? "Sending" : "Syncing") : U.needSignIn ? "Sign in again" : store ? (n ? `${n} to send` : st.last ? "Sent " + when(st.last) : "Not sent yet")
     : off ? (n ? `Offline · ${n} to send` : "Offline") : st.state === "err" ? "Sync issue" : n ? `${n} to send` : st.state === "ok" ? "Synced" : "Connecting";
-  return `<header class="top"><div class="brand"><div class="jar">${ic("jar")}</div><div style="min-width:0"><h1>${esc(D.settings.shopName)}</h1><small>${esc(S.member.name || S.member.email || "")} · ${S.member.role}${store ? " · store device" : ""}</small></div></div>
+  return `<header class="top"><div class="brand"><div class="jar">${ic("jar")}</div><div style="min-width:0"><h1>${esc(D.settings.shopName)}</h1><small>${esc(S.member.name || S.member.email || "")}, ${S.member.role}${store ? ", store device" : ""}</small></div></div>
     <button class="sync ${cls}" id="syncbtn" aria-label="Sync status: ${txt}"><i></i>${txt}</button></header>`;
 }
 
@@ -432,7 +432,7 @@ function screen(D) {
   if (U.tab === "more") return moreScreen(D);
   return homeScreen(D);
 }
-const subHead = (title, extra = "") => `<div class="row" style="margin-top:2px"><button class="x" data-back aria-label="Back">${ic("back")}</button><h2 class="grow" style="font-size:22px;font-stretch:85%">${esc(title)}</h2>${extra}</div>`;
+const subHead = (title, extra = "") => `<div class="row" style="margin-top:2px"><button class="x" data-back aria-label="Back">${ic("back")}</button><h2 class="grow pt">${esc(title)}</h2>${extra}</div>`;
 
 /* ================= home ================= */
 const PERIODS = [["today", "Today"], ["week", "7 days"], ["month", "This month"], ["last", "Last month"], ["year", "This year"], ["all", "All time"]];
@@ -474,33 +474,43 @@ function needsYou(D) {
 function ownerHome(D) {
   const [f, t] = periodRange(U.period); const r = PJ.report(f, t); const A = needsYou(D);
   const closedToday = D.closings.find(c => c.type !== "count" && c.date === today());
+  const h = PJ.period(today()), pr = PJ.profit(h.from, today());
   return `${refusedAlert()}<div class="home2"><div class="hc">
   <section class="hero">
-    <div class="row"><div class="eyebrow grow">Sales</div><select class="chip" id="period" aria-label="Period" style="padding:4px 10px;min-height:32px">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="row" style="align-items:flex-start"><div class="grow"><div class="big">${peso(r.sales)}</div>
-    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}${r.returns ? ` · ${peso(r.returns)} returned` : ""}</div></div>${U.period === "today" ? goalRing(D, r.sales) : ""}</div>
-    <div class="kpis"><div><div class="eyebrow">Gross profit</div><div class="v gold">${peso(r.gross)}</div></div>
+    <div class="row"><h2 class="grow" style="font-size:20px">Sales</h2><select class="plain-sel" id="period" aria-label="Period">${PERIODS.map(([k, l]) => `<option value="${k}" ${U.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="big">${peso(r.sales)}</div>
+    <div class="muted">${r.count} sale${r.count === 1 ? "" : "s"}, ${r.units} item${r.units === 1 ? "" : "s"}${r.returns ? `, ${peso(r.returns)} returned` : ""}</div>
+    ${U.period === "today" ? goalBar(D, r.sales) : ""}
+    <div class="kpis"><div><div class="eyebrow">Gross profit</div><div class="v">${peso(r.gross)}</div></div>
       <div><div class="eyebrow">Expenses</div><div class="v">${peso(r.expenses)}</div></div>
-      <div><div class="eyebrow">Net</div><div class="v ${r.net < 0 ? "bad" : "good"}">${peso(r.net)}</div></div></div>
+      <div><div class="eyebrow">Net</div><div class="v ${r.net < 0 ? "bad" : ""}">${peso(r.net)}</div></div></div>
+    <div id="week">${weekBars()}</div>
   </section>
-  ${A.length ? `<section class="card" style="padding:4px 14px"><div class="section-h" style="margin:10px 0 2px"><h2>Needs you</h2></div>${A.map(a => `<button class="alert" ${a.act ? `data-act="${a.act}"` : a.go ? `data-go="${a.go}"` : `data-stockf="${a.stockf}"`}><span class="dotn ${a.cls || ""}">${a.n}</span><span class="grow"><span class="t" style="display:block;font-weight:700">${esc(a.t)}</span><span class="s ell" style="display:block">${esc(a.s)}</span></span>${ic("chev")}</button>`).join("")}</section>` : ""}
+  ${A.length ? `<section class="card" style="padding-block:14px 4px"><div class="section-h" style="margin:0"><h2>Needs you</h2></div>${A.map(a => `<button class="alert" ${a.act ? `data-act="${a.act}"` : a.go ? `data-go="${a.go}"` : `data-stockf="${a.stockf}"`}><span class="dotn ${a.cls || ""}">${ic(NEED_IC[a.act || a.go] || "box")}</span><span class="grow"><span class="t" style="display:block;font-weight:700">${esc(a.t)}</span><span class="s ell" style="display:block">${esc(a.s)}</span></span>${+a.n ? `<span class="cntn">${a.n}</span>` : ""}${ic("chev")}</button>`).join("")}</section>` : ""}
   <section class="card latest"><div class="section-h"><h2>Latest sales</h2><button class="link" data-go="sales">All sales</button></div>
     ${D.allSales.length ? `<div class="list">${D.allSales.slice(0, 4).map(saleRow).join("")}</div>` : `<div class="empty">No sales yet.</div>`}</section></div><div class="hc">
-  <button class="quick" data-go="cash"><span><span class="eyebrow">Cash on hand</span><span class="num" style="display:block;font-size:22px;font-weight:700">${peso(D.cashTotal)}</span>
-    <span class="note">${PJ.ACCTS.filter(a => D.balances[a]).map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(" · ") || "No balances yet"}</span></span>
-    ${closedToday ? `<span class="badge ok">Closed today</span>` : `<span class="btn" data-act="close-day" style="min-height:40px">Close day</span>`}</button>
-  ${(() => { const h = PJ.period(today()), pr = PJ.profit(h.from, today()); return `<button class="quick" data-go="profit"><span><span class="eyebrow">Net profit · ${halfLabel(h)}</span><span class="num ${pr.net < 0 ? "bad" : ""}" style="display:block;font-size:22px;font-weight:700">${peso(pr.net)}</span>
-    <span class="note">${pr.rate ? `Commission so far ${peso(pr.commission)}` : "15-day report"}</span></span>${ic("chev")}</button>`; })()}
-  <div class="two"><button class="quick" data-tab="utang"><span><span class="eyebrow">Utang owed</span><span class="num warn" style="display:block;font-size:18px;font-weight:700">${peso(D.utang)}</span></span></button>
-    <button class="quick" data-tab="stock"><span><span class="eyebrow">Stock at cost</span><span class="num" style="display:block;font-size:18px;font-weight:700">${peso(Math.round(D.inv.valueCost))}</span></span></button></div>
+  <section class="card money" aria-label="Money">
+    <div class="mrow"><button data-go="cash"><span class="grow"><span class="t">Cash on hand</span><span class="s">${PJ.ACCTS.filter(a => D.balances[a]).map(a => `${ACCT_SHORT(a)} ${peso(D.balances[a])}`).join(", ") || "No balances yet"}</span></span><span class="num ${D.cashTotal < 0 ? "bad" : ""}">${peso(D.cashTotal)}</span></button></div>
+    <div class="mrow"><button data-go="profit"><span class="grow"><span class="t">Net profit</span><span class="s">${halfLabel(h)}${pr.rate ? `, commission ${peso(pr.commission)}` : ""}</span></span><span class="num ${pr.net < 0 ? "bad" : ""}">${peso(pr.net)}</span></button></div>
+    <div class="mrow"><button data-tab="utang"><span class="grow"><span class="t">Utang owed</span><span class="s">${(n => `${n} customer${n === 1 ? "" : "s"}`)(D.customers.filter(c => c.owed > 0.004).length)}</span></span><span class="num ${D.utang > 0 ? "warn" : ""}">${peso(D.utang)}</span></button></div>
+    <div class="mrow"><button data-tab="stock"><span class="grow"><span class="t">Stock at cost</span><span class="s">${D.inv.units} units</span></span><span class="num">${peso(Math.round(D.inv.valueCost))}</span></button></div>
+    <div style="padding:12px 0">${closedToday ? `<span class="badge ok">Day closed</span>` : `<button class="btn block" data-act="close-day">Close the day</button>`}</div>
+  </section>
   ${r.top.length ? `<section class="card"><div class="section-h"><h2>Best sellers</h2></div><div class="list">
-    ${r.top.slice(0, 3).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold · ${peso(e.profit)} profit</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}</div></div>`;
+    ${r.top.slice(0, 3).map(e => { const p = D.P.get(e.pid); return `<div class="li">${thumb(p || {name: e.name})}<span class="grow"><span class="t ell" style="display:block">${esc(p ? pname(p) : e.name)}</span><span class="s">${e.qty} sold, ${peso(e.profit)} profit</span></span><span class="amt">${peso(e.sales)}</span></div>`; }).join("")}</div></section>` : ""}</div></div>`;
 }
-function goalRing(D, sales) {
+const NEED_IC = {"review-counts": "box", "review-prices": "receipt", "review-utang": "hand", cash: "wallet", preorders: "gift", "last-report": "receipt", consign: "hand"};
+// last 7 days of sales. Tap a day to read it; today is the green one.
+function weekBars() {
+  const days = [...Array(7)].map((_, i) => { const x = new Date(); x.setDate(x.getDate() - 6 + i); const d = today(x), r = PJ.report(d, d); return {d, v: Math.max(0, r.sales), n: r.count, w: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x.getDay()]}; });
+  const max = Math.max(1, ...days.map(x => x.v)), sel = days.find(x => x.d === U.weekDay);
+  return `<div class="week" role="group" aria-label="Sales in the last 7 days">${days.map((x, i) => `<button class="${i === 6 ? "now" : ""}" data-wk="${x.d}" aria-pressed="${U.weekDay === x.d}" aria-label="${fdate(x.d)}: ${peso(x.v)}, ${x.n} sale${x.n === 1 ? "" : "s"}" title="${fdate(x.d)}: ${peso(x.v)}"><span class="col"><i style="height:${x.v ? Math.max(4, Math.round(x.v / max * 100)) : 0}%"></i></span>${x.w}</button>`).join("")}</div>
+    <div class="weekcap" aria-live="polite">${sel ? `${fdate(sel.d)}: <b class="num">${peso(sel.v)}</b> from ${sel.n} sale${sel.n === 1 ? "" : "s"}` : `Last 7 days: <b class="num">${peso(days.reduce((t, x) => t + x.v, 0))}</b>`}</div>`;
+}
+function goalBar(D, sales) {
   const g = +D.settings.dailyGoal || 0; if (!g) return "";
-  const pct = Math.min(1, sales / g), R = 26, C = 2 * Math.PI * R;
-  return `<div class="goal" title="Today's goal"><div class="ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${R}" class="tr"/><circle cx="32" cy="32" r="${R}" class="fl" style="stroke-dasharray:${C};stroke-dashoffset:${C * (1 - pct)}"/></svg>
-    <span class="num">${Math.round(pct * 100)}%</span></div><small>goal ${peso(g)}</small></div>`;
+  const pct = Math.min(100, Math.round(sales / g * 100));
+  return `<div class="goalbar"><div class="bar"><i style="width:${pct}%"></i></div><b class="num">${pct}%</b> of today's ${peso(g)} goal</div>`;
 }
 function staffHome(D) {
   const t = today(); const r = PJ.report(t, t); const closedToday = D.closings.find(c => c.type !== "count" && c.date === t), lastCount = D.closings[0];
@@ -509,10 +519,9 @@ function staffHome(D) {
   const declined = D.sales.filter(s => s.utangApproval === "declined" && (D.saleLeft.get(s.id) || 0) > 0);
   const pendCount = D.counts.find(c => c.status === "pending" && !c.live && c.byId === S.user.id);
   return `${refusedAlert()}<div class="home2"><div class="hc">
-  <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
-  <button class="quick" data-act="add-stock"><span><b>${ic("plus")} Add stock</b><span class="note" style="display:block">A delivery came in, or a new item for the shelf</span></span>${ic("chev")}</button>
-  <section class="hero"><div class="row" style="align-items:flex-start"><div class="grow"><div class="eyebrow">Today</div><div class="big">${peso(r.sales)}</div>
-    <div class="muted" style="font-size:13px">${r.count} sale${r.count === 1 ? "" : "s"} · ${r.units} item${r.units === 1 ? "" : "s"}</div></div>${goalRing(D, r.sales)}</div>
+  <div class="bigact"><button class="btn primary" data-tab="sell">${ic("cart")} New sale</button><button class="btn" data-act="add-stock">${ic("plus")} Add stock</button><button class="btn" data-go="count">${ic("box")} Count stock</button></div>
+  <section class="hero"><h2 style="font-size:20px">Today</h2><div class="big">${peso(r.sales)}</div>
+    <div class="muted">${r.count} sale${r.count === 1 ? "" : "s"}, ${r.units} item${r.units === 1 ? "" : "s"}</div>${goalBar(D, r.sales)}
     <div class="kpis">${PJ.ACCTS.slice(0, 3).map(a => `<div><div class="eyebrow">${ACCT_SHORT(a)}</div><div class="v">${peso(r.byMethod[a] || 0)}</div></div>`).join("")}</div></section>
   ${declined.length ? `<section class="card" style="border-color:var(--bad)"><b class="bad">Utang not approved — collect payment</b><div class="list">${declined.map(saleRow).join("")}</div></section>` : ""}
   ${arrived.length ? `<section class="card"><div class="section-h"><h2>Ready for pickup</h2><button class="link" data-go="preorders">Pre-orders</button></div><div class="list">${arrived.map(p => `<button class="li" data-pre="${p.id}"><span class="thumb" style="font-size:13px">${esc(initials(p.customer))}</span><span class="grow"><span class="t ell" style="display:block">${esc(p.customer)} · ${esc(p.item)}</span><span class="s">${p.deposit ? peso(p.deposit) + " deposit paid" : "No deposit"}</span></span>${ic("chev")}</button>`).join("")}</div></section>` : ""}
@@ -645,7 +654,7 @@ function saleCostFix(pid, cost) {
 function saleRow(s) {
   const left = PJ.derive().saleLeft.get(s.id) || 0;
   const n = (s.items || []).reduce((t, i) => t + i.qty, 0);
-  return `<button class="li" data-sale="${s.id}"><span class="thumb" style="font-size:12px">${s.voided ? "✕" : initials(s.customer || "Walk in")}</span>
+  return `<button class="li" data-sale="${s.id}"><span class="thumb">${s.voided ? ic("x") : s.customer ? esc(initials(s.customer)) : ic("receipt")}</span>
     <span class="grow"><span class="t ell" style="display:block;${s.voided ? "text-decoration:line-through;opacity:.6" : ""}">${esc(s.customer || "Walk-in")}</span>
     <span class="s">${fdate(s.date)}${s.at && !s.no?.startsWith("OLD") ? " " + ftime(s.at) : ""} · ${n} item${n === 1 ? "" : "s"} · ${s.voided ? "Voided" : esc(left > 0 ? "Utang" : s.method || "Cash")}${s._dirty ? " · not sent yet" : ""}</span></span>
     <span class="right"><span class="amt" style="display:block">${peso(s.total)}</span>${left > 0 && !s.voided ? `<span class="badge owe">${peso(left)} due</span>` : ""}</span></button>`;
@@ -771,7 +780,8 @@ function checkoutSheet() {
       ${showNote ? `<div class="field" style="margin-top:10px"><label for="co-notes">Note</label><input class="in-text" id="co-notes" value="${esc(c.notes)}" placeholder="e.g. reserved, delivery"></div>` : ""}
       <div class="co-foot">
         <div class="row" style="align-items:flex-end"><div class="grow"><div class="eyebrow">Total${t.disc ? ` · ${peso(t.disc)} off` : ""}${t.dep ? ` · ${c.depMethod === PJ.EXCHANGE ? "credit" : "deposit"} ${peso(t.dep)}` : ""}</div>
-          <div class="num" id="co-total" style="font-size:30px;font-weight:700;line-height:1.1">${peso(due)}</div></div></div>
+          <div class="num co-due" id="co-total">${peso(due)}</div></div>
+          <button class="btn" id="co-show" style="padding-inline:12px;font-size:14px">${ic("share")} Show customer</button></div>
         <div class="paygrid">${METHODS.map(m => `<button class="pay" data-method="${m}" aria-pressed="${!c.credit && c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}<button class="pay" data-split aria-pressed="${!c.credit && !!c.split}">Split</button><button class="pay utang" data-credit aria-pressed="${c.credit}">Utang</button></div>
         ${!c.credit && c.split ? (() => { const a2 = Math.min(r2(num(c.split.a2)), due); return `<div class="card" style="background:var(--surface-2);padding:12px;margin:4px 0 8px">
           <div class="lbl" style="margin-bottom:6px">Second way to pay</div>
@@ -779,13 +789,13 @@ function checkoutSheet() {
           <div class="field" style="margin:0"><label for="co-sp2">Amount by ${esc(c.split.m2 === "Bank transfer" ? "Bank" : c.split.m2)}</label><input class="in-text num" id="co-sp2" inputmode="decimal" value="${esc(c.split.a2)}" placeholder="0"></div>
           <div class="note" id="co-spn" style="margin-top:8px">${esc(c.method === "Bank transfer" ? "Bank" : c.method)} pays <b class="num">${peso(r2(due - a2))}</b> · ${esc(c.split.m2 === "Bank transfer" ? "Bank" : c.split.m2)} pays <b class="num">${peso(a2)}</b></div></div>`; })()
         : !c.credit && c.method === "Cash" ? `<div class="tender"><span class="note">Received</span>${quick.map(v => `<button class="chip" data-tend="${v}" aria-pressed="${tender === v}">${v === due ? "Exact" : peso(v)}</button>`).join("")}
-          <input class="in-text num" id="co-tend" inputmode="decimal" placeholder="Other" value="${c.tendered && !quick.includes(tender) ? esc(c.tendered) : ""}"></div>
+          <input class="in-text num" id="co-tend" inputmode="decimal" placeholder="Other" aria-label="Other amount received" value="${c.tendered && !quick.includes(tender) ? esc(c.tendered) : ""}"></div>
           <div class="change ${c.tendered === "" ? "" : change < 0 ? "bad" : "good"}" id="co-change">${c.tendered === "" ? "Tap what the customer handed you" : change < 0 ? `Short by ${peso(-change)}` : `Change: <b class="num">${peso(change)}</b>`}</div>` : ""}
         ${c.credit ? `<div class="field" style="margin:10px 0 6px"><label for="co-paid">Down payment now (optional)</label><input class="in-text num" id="co-paid" inputmode="decimal" value="${esc(c.paid)}" placeholder="0"></div>
           <div class="seg" style="margin-bottom:6px">${METHODS.map(m => `<button class="chip" data-dpm="${m}" aria-pressed="${c.method === m}">${m === "Bank transfer" ? "Bank" : m}</button>`).join("")}</div>
           <div class="note" id="co-owe">${t.owe > 0 ? `<b class="warn">${peso(t.owe)}</b> goes on ${esc(c.customer || "the customer")}'s utang${own ? "" : " — sent to the owner for approval"}.` : ""}</div>` : ""}
         <div class="err" id="co-err" style="margin:6px 0"></div>
-        <div class="btns"><button class="btn co-show" id="co-show">${ic("share")} Show customer</button><button class="btn primary" id="co-done" style="flex:2.2;font-size:16px">${doneLabel(t)}</button></div>
+        <button class="btn primary block" id="co-done">${doneLabel(t)}</button>
       </div>`;
       wire();
     });
@@ -932,7 +942,7 @@ async function shareText(text, title) {
 function receiptSheet(s, fresh) {
   const D = PJ.derive(); const own = isOwner(); const left = D.saleLeft.get(s.id) ?? r2(s.total - s.paid);
   const canVoid = !s.voided && (own || (s.byId === S.user.id && s.date === today()));
-  openSheet(fresh ? "Sale saved ✓" : `Sale #${s.no}`, `
+  openSheet(fresh ? "Sale saved" : `Sale #${s.no}`, `
     ${s.voided ? `<div class="badge out" style="margin-bottom:10px">Voided${s.voidReason ? " — " + esc(s.voidReason) : ""}</div>` : ""}
     <div class="receipt branded"><div class="rc-head"><span class="jar">${ic("jar")}</span><b>${esc(D.settings.shopName)}</b></div>${esc(receiptText(s).split("\n").slice(1).filter(l => !/^— Sealed for better play —$/.test(l)).join("\n").trimEnd())}<div class="rc-foot">Sealed for better play</div></div>
     ${s.utangApproval ? `<div class="badge ${s.utangApproval === "approved" ? "ok" : s.utangApproval === "declined" ? "out" : "low"}" style="margin-top:8px">Utang ${s.utangApproval === "pending" ? "waiting for owner approval" : s.utangApproval}</div>` : ""}
@@ -940,7 +950,7 @@ function receiptSheet(s, fresh) {
     ${fresh ? `<button class="btn primary block" data-x style="margin-top:14px;min-height:56px;font-size:17px">${ic("cart")} New sale</button>` : ""}
     <div class="btns" style="margin-top:${fresh ? 10 : 14}px"><button class="btn" id="rc-share">${ic("share")} Send</button><button class="btn" id="rc-print">${ic("printer")} ${fresh && prnCfg().rcAuto ? "Print again" : "Print receipt"}</button>${!fresh && left > 0 && !s.voided && canTakePayments() ? `<button class="btn primary" id="rc-pay">Record payment</button>` : ""}</div>
     ${!s.voided && !fresh ? (own || s.date >= today(new Date(Date.now() - 6 * 864e5)) ? `<button class="btn block" id="rc-ret" style="margin-top:10px">Return or exchange</button>` : `<p class="note" style="text-align:center;margin-top:10px">Returns after 7 days need the owner.</p>`) : ""}
-    ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:36px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
+    ${own && (D.retBySale.get(s.id) || []).length ? `<div class="section-h" style="margin-top:14px"><h2 style="font-size:15px">Returns</h2></div><div class="list">${D.retBySale.get(s.id).map(rt => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="font-size:14px">${esc(rt.items.map(i => i.qty + "× " + i.name).join(", "))}</span><span class="s" style="display:block">${fdate(rt.date)} · ${rt.method === PJ.EXCHANGE ? "exchange credit" : esc(rt.method)} ${peso(rt.refund)}${rt.toUtang ? " · " + peso(rt.toUtang) + " off utang" : ""}</span></span><button class="btn danger" data-delret="${rt.id}" style="min-height:44px;padding:6px 10px">Delete</button></div>`).join("")}</div>` : ""}
     ${canVoid && !fresh && !(D.retBySale.get(s.id) || []).length ? `<button class="btn danger block" id="rc-void" style="margin-top:10px">Void this sale</button>` : ""}
     ${own && !fresh ? `<button class="link" id="rc-del" style="display:block;margin:12px auto 0;color:var(--bad)">${ic("x")} Delete this sale completely</button>` : ""}`, b => {
     $$("[data-delret]", b).forEach(x => x.onclick = () => confirmSheet("Delete this return?", "The return disappears: the items count as sold again and any refund or utang credit is undone.", "Delete return", async () => { await PJ.remove(x.dataset.delret); toast("Return deleted"); }, true));
@@ -1007,10 +1017,10 @@ function returnSheet(s) {
 /* ================= stock ================= */
 function stockScreen(D) {
   const own = isOwner(); const cats = categories(D);
-  return `<div class="row"><div class="grow"><div class="eyebrow">In stock</div><div class="num" style="font-size:26px;font-weight:600">${D.inv.units} <span class="muted" style="font-size:14px">units</span></div></div>
-      ${own ? `<div class="right"><div class="eyebrow">Value at cost</div><div class="num" style="font-size:17px;font-weight:600">${peso(Math.round(D.inv.valueCost))}</div></div>` : ""}</div>
+  return `<div class="row" style="align-items:baseline"><h2 class="grow pt">${D.inv.units} in stock</h2>
+      ${own ? `<div class="right"><span class="eyebrow">At cost</span> <span class="num" style="font-size:20px">${peso(Math.round(D.inv.valueCost))}</span></div>` : ""}</div>
     ${D.inv.fUnits || D.inv.cUnits ? `<p class="note" style="margin:-4px 0 0">Not counted above: ${D.inv.fUnits ? `${D.inv.fUnits} freebie item${D.inv.fUnits === 1 ? "" : "s"}${own ? ` (${peso(Math.round(D.inv.fCost))} cost)` : ""}` : ""}${D.inv.fUnits && D.inv.cUnits ? " · " : ""}${D.inv.cUnits ? `${D.inv.cUnits} consignment piece${D.inv.cUnits === 1 ? "" : "s"}` : ""}</p>` : ""}
-    <div class="row"><div class="search grow">${ic("search")}<input id="stock-q" type="search" placeholder="Search stock" value="${esc(U.stockQ)}" autocomplete="off"></div><button class="btn primary" data-act="add-stock" aria-label="Add stock">${ic("plus")}</button></div>
+    <div class="row"><div class="search grow">${ic("search")}<input id="stock-q" type="search" placeholder="Search stock" value="${esc(U.stockQ)}" autocomplete="off"></div><button class="btn primary" data-act="add-stock" style="padding-inline:14px">${ic("plus")} Add</button></div>
     <div class="chips">${[["all", "All"], ["low", "Low"], ["out", "Out"], ...(D.products.some(p => p.freebie) ? [["free", "Freebies"]] : []), ...(D.products.some(p => p.consign) ? [["cons", "Consignment"]] : [])].map(([k, l]) => `<button class="chip" data-stockf="${k}" aria-pressed="${U.stockF === k}">${l}</button>`).join("")}${cats.map(c => `<button class="chip" data-stockf="c:${esc(c)}" aria-pressed="${U.stockF === "c:" + c}">${esc(c)}</button>`).join("")}</div>
     <div id="stock-res">${stockResults(D)}</div>`;
 }
@@ -1029,8 +1039,9 @@ function stockResults(D) {
   if (!items.length) return `<div class="empty">${D.products.length ? "Nothing here." : "No products yet."}</div>`;
   return `<div class="card stockcards" style="padding:4px 12px"><div class="list">${items.map(p => { const s = D.stockOf(p.id);
     return `<button class="li" data-product="${p.id}">${thumb(p)}<span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span>
-      <span class="s">${(p.variants || []).length ? p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${esc(v.name)} ${D.stockOf(p.id, v.name)}</span>`).join("") : esc([p.freebie ? "Freebie" : p.consign ? "Consignment · " + (p.consignor || "") : "", p.brand, p.category].filter(Boolean).join(" · "))}</span></span>
-      <span class="right sc-n"><span class="badge ${s <= 0 ? "out" : s <= (+p.low || 0) ? "low" : "ok"}">${s}</span><span class="s num" style="display:block;margin-top:3px">${peso(p.price)}</span>${own ? `<span class="s num" style="display:block">cost ${peso(Math.round(p.cost || 0))}</span>` : ""}</span></button>`; }).join("")}</div></div>`;
+      <span class="s">${(p.variants || []).length ? p.variants.map(v => `<span class="vchip"><i style="background:${esc(v.color || "var(--muted)")}"></i>${esc(v.name)} ${D.stockOf(p.id, v.name)}</span>`).join("") : esc([p.freebie ? "Freebie" : p.consign ? "Consignment · " + (p.consignor || "") : "", p.brand, p.category].filter(Boolean).join(" · "))}</span>
+      <span class="sc-p"><span class="num">${peso(p.price)}</span>${own ? ` <span class="muted">cost <span class="num">${peso(Math.round(p.cost || 0))}</span></span>` : ""}</span></span>
+      <span class="right sc-n"><span class="badge ${s <= 0 ? "out" : s <= (+p.low || 0) ? "low" : "ok"}">${s}</span><small>left</small></span></button>`; }).join("")}</div></div>`;
 }
 function productSheet(pid) {
   const D = PJ.derive(); const p = D.P.get(pid); if (!p) return;
@@ -1140,7 +1151,7 @@ function productForm(p) {
     ${catField("pf-cat", cats, p.category)}
     <div class="two"><div class="field" id="pf-cf"><label for="pf-cost">Cost (landed)</label><input class="in-text num" id="pf-cost" inputmode="decimal" value="${esc(p.cost)}"></div>
       <div class="field"><label for="pf-price">Selling price</label><input class="in-text num" id="pf-price" inputmode="decimal" value="${esc(p.price)}"></div></div>
-    <div class="row" style="margin:-4px 0 12px;gap:8px"><span class="note grow" id="pf-m"></span><span class="note">Price for</span><input class="in-text num" id="pf-mg" inputmode="decimal" style="width:64px;min-height:36px;padding:6px 8px" placeholder="${D.settings.minMargin}"><span class="note">% margin</span><button class="btn" id="pf-mgo" style="min-height:36px;padding:6px 10px">Set</button></div>
+    <div class="row" style="margin:-4px 0 12px;gap:8px"><span class="note grow" id="pf-m"></span><span class="note">Price for</span><input class="in-text num" id="pf-mg" inputmode="decimal" style="width:64px;min-height:44px;padding:6px 8px" placeholder="${D.settings.minMargin}"><span class="note">% margin</span><button class="btn" id="pf-mgo" style="min-height:44px;padding:6px 10px">Set</button></div>
     ${isNew ? `<div class="two" id="pf-qw"><div class="field"><label for="pf-qty">How many on hand now</label><input class="in-text num" id="pf-qty" inputmode="numeric" placeholder="0"></div>
       <div class="field"><label for="pf-sup">Supplier</label><input class="in-text" id="pf-sup" list="pf-sups" placeholder="optional"><datalist id="pf-sups">${[...new Set(D.purchases.map(x => x.supplier).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join("")}</datalist></div></div>
       <p class="note" id="pf-qn" style="margin:-6px 0 12px" hidden>Has colours: after saving, use Stock in to add how many of each colour.</p>` : ""}
@@ -1228,8 +1239,8 @@ function utangScreen(D) {
 }
 function utResults(owing, settled) {
   const row = c => `<button class="li" data-cust="${esc(c.key)}"><span class="thumb" style="font-size:13px">${esc(initials(c.name))}</span><span class="grow"><span class="t ell" style="display:block">${esc(c.name)}</span>
-    <span class="s">${c.open.length ? `${c.open.length} unpaid sale${c.open.length > 1 ? "s" : ""} · since ${fdate(c.open[0].sale.date)}` : c.sales.length ? `${c.sales.length} purchase${c.sales.length > 1 ? "s" : ""}` : "No purchases yet"}${c.phone ? " · " + esc(c.phone) : ""}</span></span><span class="amt ${c.owed > 0 ? "warn" : "good"}">${c.owed > 0 ? peso(c.owed) : "✓"}</span></button>`;
-  return `${owing.length ? `<div class="card" style="padding:4px 12px"><div class="list cols">${owing.map(row).join("")}</div></div>` : `<div class="empty">No one owes the shop anything. 🎉</div>`}
+    <span class="s">${c.open.length ? `${c.open.length} unpaid sale${c.open.length > 1 ? "s" : ""} · since ${fdate(c.open[0].sale.date)}` : c.sales.length ? `${c.sales.length} purchase${c.sales.length > 1 ? "s" : ""}` : "No purchases yet"}${c.phone ? " · " + esc(c.phone) : ""}</span></span><span class="amt ${c.owed > 0 ? "warn" : "good"}">${c.owed > 0 ? peso(c.owed) : "Paid up"}</span></button>`;
+  return `${owing.length ? `<div class="card" style="padding:4px 12px"><div class="list cols">${owing.map(row).join("")}</div></div>` : `<div class="empty">No one owes the shop anything.</div>`}
     ${settled.length ? `<button class="link" id="ut-paid" style="margin-top:4px">${U.utPaid ? "Hide" : "Show"} customers with no balance (${settled.length})</button>${U.utPaid ? `<div class="card" style="padding:4px 12px;margin-top:8px"><div class="list cols">${settled.map(row).join("")}</div></div>` : ""}` : ""}`;
 }
 function customerSheet(key) {
@@ -1238,7 +1249,7 @@ function customerSheet(key) {
   openSheet(c.name, `
     <div class="card" style="background:var(--surface-2)"><div class="eyebrow">Balance</div><div class="num ${c.owed > 0 ? "warn" : "good"}" style="font-size:30px;font-weight:600">${c.owed > 0 ? peso(c.owed) : c.owed < 0 ? peso(-c.owed) + " credit" : "Paid up"}</div>
       <div class="note">${peso(c.charged)} on utang · ${peso(c.paid)} paid back</div></div>
-    <div class="row" style="margin-top:10px"><span class="grow note" style="font-size:14px">${c.phone ? `${ic("hand")} <a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : "No phone number yet"}</span><button class="link" id="cs-edit">${ic("edit")} ${c.phone ? "Edit" : "Add phone"}</button></div>
+    <div class="row" style="margin-top:10px"><span class="grow note" style="font-size:14px">${c.phone ? `${ic("hand")} <a style="display:inline-flex;align-items:center;min-height:44px" href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : "No phone number yet"}</span><button class="link" id="cs-edit">${ic("edit")} ${c.phone ? "Edit" : "Add phone"}</button></div>
     <div class="btns" style="margin-top:12px">${canTakePayments() ? (c.owed > 0 ? `<button class="btn primary" id="cs-pay">Record payment</button>` : `<button class="btn" id="cs-pay">Record payment</button>`) : ""}${c.owed > 0 ? `<button class="btn" id="cs-remind">${ic("share")} ${c.phone ? "Text reminder" : "Remind"}</button>` : ""}</div>
     ${!canTakePayments() && c.owed > 0 ? `<p class="note">Payments on utang are taken by the owner.</p>` : ""}
     ${isOwner() ? `<button class="link" id="cs-ren" style="margin-top:6px">${ic("edit")} Rename or merge customer</button>` : ""}
@@ -1307,9 +1318,9 @@ function moreScreen(D) {
   const item = (go, icon, t, s) => `<button class="li" data-go="${go}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${s}</span></span>${ic("chev")}</button>`;
   const act = (a, icon, t, s) => `<button class="li" data-act="${a}"><span class="thumb">${ic(icon)}</span><span class="grow"><span class="t" style="display:block">${t}</span><span class="s">${s}</span></span>${ic("chev")}</button>`;
   const mExp = D.expenses.filter(e => e.date.startsWith(today().slice(0, 7))).reduce((t, e) => t + +e.amount, 0);
-  const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<div class="group-h">${h}</div><div class="card" style="padding:4px 12px"><div class="list">${rows.join("")}</div></div>` : ""; };
+  const group = (h, rows) => { rows = rows.filter(Boolean); return rows.length ? `<section><h2 class="group-h">${h}</h2><div class="card"><div class="list">${rows.join("")}</div></div></section>` : ""; };
   const pendC = D.counts.filter(c => c.status === "pending").length;
-  return `${group("Selling", [item("sales", "receipt", "Sales history", `${D.allSales.length} sales · returns, receipts`), item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")])}
+  return `<div class="menu stack">${group("Selling", [item("sales", "receipt", "Sales history", `${D.allSales.length} sales · returns, receipts`), item("preorders", "gift", "Pre-orders", D.openPre.length ? `${D.openPre.length} open · ${peso(D.deposits)} deposits held` : "Shoes and other order-in items")])}
     ${group("Stock", [`<button class="li" data-act="add-stock"><span class="thumb">${ic("plus")}</span><span class="grow"><span class="t" style="display:block">Add stock</span><span class="s">${own ? "Receive more of an item, or add a new one" : "A delivery or a new item — counts right away"}</span></span>${ic("chev")}</button>`, item("tags", "tag", "Price tags", "50 × 30 mm stickers for the shelves"), item("count", "box", "Count stock", own ? (pendC ? `${pendC} staff stock update${pendC > 1 ? "s" : ""} to approve` : "Count shelves, approve staff counts") : "Count what's on the shelves"),
       own && item("purchases", "truck", "Stock in history", `${D.purchases.filter(p => p.status === "received").length} deliveries · cost per batch (FIFO)`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed to ${D.consignors.length} consignor${D.consignors.length === 1 ? "" : "s"}` : "Other people's items you sell")])}
@@ -1317,7 +1328,7 @@ function moreScreen(D) {
       : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it")])}
     ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("attendance", "home", "Attendance", "Days and hours every 15 days"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
-      `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}
+      `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}</div>
     <div class="card"><div class="row"><span class="grow"><span class="t" style="font-weight:700;display:block">${esc(S.member.name || "No name")}</span><span class="s muted" style="font-size:13px">${esc(S.member.email || S.user.email || "")} · ${S.member.role}</span></span><button class="btn" id="m-out">${ic("out")} Sign out</button></div>
       <div class="sep"></div>
       <div class="note">${n ? `<b class="warn">${unsent().text} waiting to send.</b> ${PJ.isStore() ? "Tap Send now at closing, on good wifi or a hotspot." : "They'll go up automatically when there's internet."}` : "Everything on this device is saved to the shop database."}
@@ -1402,8 +1413,8 @@ function purchaseSheet(existing, working) {
         <div class="field"><label for="po-sup">Supplier</label><input class="in-text" id="po-sup" list="po-sups" value="${esc(pu.supplier)}"><datalist id="po-sups">${[...new Set(D.purchases.map(x => x.supplier).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist></div>
         <div class="section-h" style="margin:4px 0 6px"><h2 style="font-size:15px">Items</h2><button class="link" id="po-add">+ Add item</button></div>
         ${pu.items.length ? `<div class="list">${L.map((i, k) => { const p = D.P.get(i.pid); return `<div class="li" style="align-items:flex-start"><div class="grow"><div class="t" style="font-size:14px">${esc(pname(p, i.v))}</div>
-          <div class="row" style="margin-top:6px;gap:6px"><input class="in-text num" style="width:64px;min-height:36px;padding:6px 8px" id="q-${k}" data-q="${k}" inputmode="numeric" value="${i.qty}" aria-label="Quantity"><span class="muted">×</span>
-          <input class="in-text num" style="width:110px;min-height:36px;padding:6px 8px" id="u-${k}" data-u="${k}" inputmode="decimal" value="${i.unit}" aria-label="Unit cost" placeholder="unit cost"></div>
+          <div class="row" style="margin-top:6px;gap:6px"><input class="in-text num" style="width:64px;min-height:44px;padding:6px 8px" id="q-${k}" data-q="${k}" inputmode="numeric" value="${i.qty}" aria-label="Quantity"><span class="muted">×</span>
+          <input class="in-text num" style="width:110px;min-height:44px;padding:6px 8px" id="u-${k}" data-u="${k}" inputmode="decimal" value="${i.unit}" aria-label="Unit cost" placeholder="unit cost"></div>
           <div class="s" style="margin-top:4px">Landed: <b class="num" style="color:var(--ink)" id="ld-${k}">${peso(i.landed)}</b> each${p && p.price ? ` · sells ${peso(p.price)} (${((p.price - i.landed) / p.price * 100).toFixed(0)}%)` : ""}</div></div>
           <button class="x" data-rm="${k}" aria-label="Remove">${ic("x")}</button></div>`; }).join("")}</div>` : `<div class="note">Add the products in this delivery.</div>`}
         <div class="sep"></div>
@@ -1645,7 +1656,7 @@ function stockInSheet(opts = {}) {
       const had = l.nu ? 0 : D.stockOf(l.pid, vs.length ? (l.v ?? "") : undefined); const lc = l.nu ? 0 : lastCost(p);
       return `<div class="li si-line" style="align-items:flex-start"><div class="grow">
         <div class="t" style="font-size:14.5px">${esc(l.nu ? l.nu.name : pname(p))}${l.nu ? ` <span class="badge ok">New</span>` : ""}</div>
-        ${vs.length ? `<div class="seg" style="margin-top:6px">${vs.map(v => `<button class="chip" data-siv="${k}:${esc(v.name)}" aria-pressed="${l.v === v.name}" style="min-height:34px;padding:4px 10px">${esc(v.name)}</button>`).join("")}</div>` : ""}
+        ${vs.length ? `<div class="seg" style="margin-top:6px">${vs.map(v => `<button class="chip" data-siv="${k}:${esc(v.name)}" aria-pressed="${l.v === v.name}" style="min-height:44px;padding:4px 10px">${esc(v.name)}</button>`).join("")}</div>` : ""}
         <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
           <div class="stepper big"><button data-sim="${k}" aria-label="Less">−</button><input class="cnt" id="siq-${k}" data-siq="${k}" inputmode="numeric" value="${esc(l.qty)}" aria-label="How many came in"><button data-sip1="${k}" aria-label="More">+</button></div>
           ${own ? `<label class="si-cost"><span class="note">Cost each ₱</span><input class="in-text num" id="siu-${k}" data-siu="${k}" inputmode="decimal" value="${esc(l.unit)}" placeholder="${lc ? lc : "0"}"></label>` : ""}</div>
@@ -2034,11 +2045,11 @@ function teamScreen() {
     ${teamErr ? `<div class="card bad">${esc(teamErr)}</div>` : ""}
     <div class="card"><b>Add a staff member</b><p class="note" style="margin:6px 0 0">Send them this app's link. They tap <b>Create an account</b>, then show up here for you to approve. Staff can sell, record utang payments and check stock — they can't see costs, profit or expenses.</p>
       <button class="btn block" id="tm-share" style="margin-top:10px">${ic("share")} Share app link</button></div>
-    ${pend.length ? `<div class="section-h"><h2>Waiting for approval</h2></div><div class="card" style="padding:2px 12px"><div class="list">${pend.map(m => `<div class="li"><span class="thumb">${esc(initials(m.name || m.email))}</span><span class="grow"><span class="t ell" style="display:block">${esc(m.name || "—")}</span><span class="s">${esc(m.email)}</span></span><button class="btn" data-role="${m.user_id}:removed" style="min-height:38px;padding:6px 12px">Decline</button><button class="btn primary" data-role="${m.user_id}:staff" style="min-height:38px;padding:6px 12px">Approve</button></div>`).join("")}</div></div>` : ""}
+    ${pend.length ? `<div class="section-h"><h2>Waiting for approval</h2></div><div class="card" style="padding:2px 12px"><div class="list">${pend.map(m => `<div class="li"><span class="thumb">${esc(initials(m.name || m.email))}</span><span class="grow"><span class="t ell" style="display:block">${esc(m.name || "—")}</span><span class="s">${esc(m.email)}</span></span><button class="btn" data-role="${m.user_id}:removed" style="min-height:44px;padding:6px 12px">Decline</button><button class="btn primary" data-role="${m.user_id}:staff" style="min-height:44px;padding:6px 12px">Approve</button></div>`).join("")}</div></div>` : ""}
     <div class="section-h"><h2>Members</h2></div>
     <div class="card" style="padding:2px 12px"><div class="list">${rows.filter(m => m.role !== "pending").map(m => `<div class="li"><span class="thumb">${esc(initials(m.name || m.email))}</span><span class="grow"><span class="t ell" style="display:block">${esc(m.name || "—")}${m.user_id === S.user.id ? " (you)" : ""}</span><span class="s">${esc(m.email)}</span></span>
       <span class="badge ${m.role === "owner" ? "ok" : m.role === "removed" ? "out" : ""}">${m.role}</span>
-      ${m.user_id !== S.user.id && m.role === "staff" ? `<button class="btn danger" data-role="${m.user_id}:removed" style="min-height:36px;padding:6px 10px">Remove</button>` : m.role === "removed" ? `<button class="btn" data-role="${m.user_id}:staff" style="min-height:36px;padding:6px 10px">Restore</button>` : ""}</div>`).join("")}</div></div>`;
+      ${m.user_id !== S.user.id && m.role === "staff" ? `<button class="btn danger" data-role="${m.user_id}:removed" style="min-height:44px;padding:6px 10px">Remove</button>` : m.role === "removed" ? `<button class="btn" data-role="${m.user_id}:staff" style="min-height:44px;padding:6px 10px">Restore</button>` : ""}</div>`).join("")}</div></div>`;
 }
 
 /* ---- settings ---- */
@@ -2052,7 +2063,7 @@ function settingsScreen(D) {
     <div class="lbl" style="margin-bottom:6px">Staff can record utang payments</div>
     <div class="seg" style="margin-bottom:6px"><button class="chip" data-sp="0" aria-pressed="${!s.staffPayments}">No, only me</button><button class="chip" data-sp="1" aria-pressed="${!!s.staffPayments}">Yes</button></div>
     <p class="note" style="margin:0 0 12px">Staff can always sell on utang, but those sales wait for your approval.</p>
-    <div class="field"><label for="st-goal">Daily sales goal (shows as a ring on Home; leave empty for none)</label><input class="in-text num" id="st-goal" inputmode="decimal" value="${esc(s.dailyGoal || "")}" placeholder="e.g. 15000"></div>
+    <div class="field"><label for="st-goal">Daily sales goal (shows as a bar on Home; leave empty for none)</label><input class="in-text num" id="st-goal" inputmode="decimal" value="${esc(s.dailyGoal || "")}" placeholder="e.g. 15000"></div>
     <div class="lbl" style="margin-bottom:6px">Payment QR codes for the customer screen</div>
     <div class="two" style="margin-bottom:12px">${["gcash", "maya"].map(k => `<label class="qrpick">${(U.qr?.[k] ?? s[k + "QR"]) ? `<img src="${esc(U.qr?.[k] ?? s[k + "QR"])}" alt="">` : ic("camera")}<span>${k === "gcash" ? "GCash" : "Maya"} QR</span><input type="file" accept="image/*" data-qr="${k}" hidden></label>`).join("")}</div>
     <button class="btn primary block" id="st-save">Save settings</button></div>`;
@@ -2169,8 +2180,8 @@ function tagsScreen(D) {
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:0"><button class="chip" id="tg-all">1 tag each</button><button class="chip" id="tg-stock">1 tag per piece in stock</button></div>
     ${prods.length ? `<div class="card" style="padding:4px 12px"><div class="list cols">${list.map(p => { const s = sel[p.id] || {}; const k = s.q || 0;
       return `<div class="li"><span class="grow"><span class="t ell" style="display:block">${esc(pname(p))}</span><span class="s num">${peso(p.price)}${p.sku ? " · " + esc(p.sku) : ""} · ${D.stockOf(p.id)} in stock</span>
-        ${k ? `<label class="s" style="display:flex;align-items:center;gap:6px;margin-top:6px">Was ₱ <input class="in-text num" data-twas="${p.id}" inputmode="decimal" value="${esc(s.was || "")}" placeholder="optional" style="width:110px;min-height:36px;padding:6px 10px"></label>` : ""}</span>
-        <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:40px;padding:0 12px">−</button><input class="in-text num" data-tqn="${p.id}" inputmode="numeric" value="${k || ""}" placeholder="0" aria-label="Number of tags" style="width:52px;min-height:40px;padding:6px;text-align:center"><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:40px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
+        ${k ? `<label class="s" style="display:flex;align-items:center;gap:6px;margin-top:6px">Was ₱ <input class="in-text num" data-twas="${p.id}" inputmode="decimal" value="${esc(s.was || "")}" placeholder="optional" style="width:110px;min-height:44px;padding:6px 10px"></label>` : ""}</span>
+        <span class="stepper"><button class="btn" data-tq="${p.id}:-1" aria-label="One less" ${k ? "" : "disabled"} style="min-height:44px;padding:0 12px">−</button><input class="in-text num" data-tqn="${p.id}" inputmode="numeric" value="${k || ""}" placeholder="0" aria-label="Number of tags" style="width:52px;min-height:44px;padding:6px;text-align:center"><button class="btn" data-tq="${p.id}:1" aria-label="One more" style="min-height:44px;padding:0 12px">+</button></span></div>`; }).join("") || `<div class="empty">No match</div>`}</div></div>`
       : `<div class="empty">No products yet.</div>`}
     <div style="height:70px"></div>
     ${n ? `<div class="cartbar" style="padding:8px;gap:8px;background:var(--surface);border:1px solid var(--line)"><button class="btn primary grow" id="tg-pdf" style="min-height:48px">${ic("download")} PDF · ${n} tag${n === 1 ? "" : "s"}</button><button class="btn" id="tg-img" style="min-height:48px">${ic("download")} Images</button><button class="btn" id="tg-print" style="min-height:48px" aria-label="Print straight to the printer">${ic("printer")}</button></div>` : ""}`;
@@ -2356,6 +2367,7 @@ function bind(D) {
   $$("[data-act=review-prices]").forEach(b => b.onclick = () => staffCheckSheet());
   $$("[data-act=refused]").forEach(b => b.onclick = () => refusedSheet());
   const per = $("#period"); if (per) per.onchange = () => { U.period = per.value; render(); };
+  const wk = $("#week"); if (wk) wk.onclick = e => { const b = e.target.closest("[data-wk]"); if (!b) return; const d = b.dataset.wk; U.weekDay = U.weekDay === d ? "" : d; wk.innerHTML = weekBars(); $(`[data-wk="${d}"]`, wk).focus({preventScroll: true}); };
   $$("[data-exp]").forEach(b => b.onclick = () => expenseSheet(D.expenses.find(e => e.id === b.dataset.exp)));
   $$("[data-act=new-po]").forEach(b => b.onclick = () => stockInSheet());
   $$("[data-po]").forEach(b => b.onclick = () => { const pu = D.purchases.find(p => p.id === b.dataset.po); if (pu?.status === "draft") stockInSheet({draft: pu}); else purchaseSheet(pu); });
