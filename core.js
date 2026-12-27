@@ -588,9 +588,21 @@ function period(date, k = 0) {
   const start = dayNo(derive().day1), n = Math.floor((dayNo(date) - start) / 15) - k;
   return {from: dayStr(start + n * 15), to: dayStr(start + n * 15 + 14), n: n + 1};
 }
-/* owner's profit report: report() plus the commission and the things that would make the profit look too high */
+/* every 15-day period that starts inside [from, to] and has begun */
+function periodsIn(from, to) {
+  const out = [], end = to && to < today() ? to : today();
+  for (let h = period(from && from > derive().day1 ? from : derive().day1); h.from <= end; h = period(h.from, -1)) if (!from || h.from >= from) out.push(h);
+  return out;
+}
+/* owner's profit report: report() plus staff pay earned but not paid yet (it's an expense from the day it's earned), the commission,
+   and the things that would make the profit look too high */
 function profit(from, to) {
   const d = derive(), r = report(from, to), inR = x => (!from || x >= from) && (!to || x <= to);
+  r.staff = {salary: 0, comm: 0, owed: 0};
+  for (const h of periodsIn(from, to)) { const p = staffPay(h); r.staff.salary = r2(r.staff.salary + p.salary); r.staff.comm = r2(r.staff.comm + p.comm); r.staff.owed = r2(r.staff.owed + p.owed); }
+  r.expenses = r2(r.expenses + r.staff.owed); r.net = r2(r.gross - r.expenses);
+  r.staffPaid = r2(d.expenses.filter(e => e.payFor && inR(e.date)).reduce((t, e) => t + (+e.amount || 0), 0));
+  r.looseSalaries = r2(d.expenses.filter(e => e.category === "Salaries" && !e.payFor && inR(e.date)).reduce((t, e) => t + (+e.amount || 0), 0));
   r.rate = d.commission; r.commission = r2(Math.max(0, r.net) * r.rate / 100); r.after = r2(r.net - r.commission);
   r.noCost = new Set(d.sales.filter(s => inR(s.date)).flatMap(s => s.items || []).filter(i => !(+i.cost > 0)).map(i => i.name)).size;
   r.unpaid = r2(d.sales.filter(s => inR(s.date)).reduce((t, s) => t + Math.max(0, d.saleLeft.get(s.id) || 0), 0));
@@ -657,6 +669,39 @@ function staffComm(from, to) {
   r.lines.sort((a, b) => a.date.localeCompare(b.date));
   r.people = [...r.people.values()].filter(p => p.sales || p.comm).sort((a, b) => b.comm - a.comm);
   return r;
+}
+
+/* one row per staff member per day: first and last thing they saved in the app */
+function attendance(from, to) {
+  const d = derive(), days = new Map();
+  for (const x of [...d.allSales, ...d.returns, ...d.closings, ...d.counts]) { const on = x.date || ""; if (!x.at || on < from || on > to || !x.byId || x.byId === S.user?.id) continue;
+    const k = x.byId + "|" + on, t = Date.parse(x.at), r = days.get(k); if (!r) days.set(k, {byId: x.byId, by: x.by, date: on, first: t, last: t}); else { r.first = Math.min(r.first, t); r.last = Math.max(r.last, t); } }
+  return [...days.values()].map(r => ({...r, hours: (r.last - r.first) / 36e5})).sort((a, b) => b.date.localeCompare(a.date) || a.by.localeCompare(b.by));
+}
+/* staff pay for one 15-day period: days worked x daily rate + commission, and how much of it is still owed.
+   A day counts as worked if staff saved anything in the app that day, until the owner taps it to change it. */
+function staffPay(h) {
+  const d = derive(), key = h.from + "|" + today(), cache = d.staffPays || (d.staffPays = new Map()); if (cache.has(key)) return cache.get(key);
+  const C = commission(), r = staffComm(h.from, h.to), set = payDays(h.from), seen = new Set(attendance(h.from, h.to).map(x => x.date)), days = [];
+  for (let n = dayNo(h.from); n <= dayNo(h.to); n++) { const on = dayStr(n); days.push({d: on, v: on in set ? +set[on] : seen.has(on) ? 1 : 0, wd: "SMTWTFS"[new Date(n * 864e5).getUTCDay()], later: on > today()}); }
+  const worked = days.reduce((t, x) => t + x.v, 0), salary = r2(worked * C.daily), comm = Math.max(0, r.total), total = r2(salary + comm);
+  const paid = d.expenses.filter(e => e.payFor === h.from), paidSum = r2(paid.reduce((t, e) => t + (+e.amount || 0), 0));
+  // a payment made after the 15 days ended settles them, even if the amount was rounded; one made earlier leaves what was earned since
+  const settled = paid.some(e => (e.at ? today(new Date(e.at)) : e.date) > h.to);
+  const out = {C, r, days, worked, salary, comm, total, paid, paidSum, owed: settled ? 0 : r2(Math.max(0, total - paidSum))};
+  cache.set(key, out); return out;
+}
+
+/* ---------- rent and utilities the shop uses but doesn't pay (implicit expense, owner only) ----------
+   Never touches cash, payables or net profit. Kept in one "cash" record (staff never receive those) as steps, so changing it
+   for new periods leaves the earlier reports as they were: [{from, mode: "pct" of net profit | "fixed" per 15 days, value}] */
+const implicitSteps = () => derive().cashEntries.find(c => c.type === "implicit")?.steps || [];
+const implicitStep = h => implicitSteps().filter(s => s.from <= h.to).sort((a, b) => b.from.localeCompare(a.from))[0] || null;
+const implicitOf = (step, net) => !step ? 0 : step.mode === "pct" ? r2(Math.max(0, net) * step.value / 100) : r2(step.value);
+const implicit = (from, to) => r2(periodsIn(from, to).reduce((t, h) => t + implicitOf(implicitStep(h), profit(h.from, h.to).net), 0));
+async function saveImplicit(from, mode, value) {
+  const steps = [...implicitSteps().filter(s => s.from !== from), {from, mode, value}].sort((a, b) => a.from.localeCompare(b.from));
+  return put("cash", {type: "implicit", steps, amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, await uuidFrom("implicit-rent"));
 }
 
 /* landed cost: spread shipping + other costs across a restock's items */
@@ -740,6 +785,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();
