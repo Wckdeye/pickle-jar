@@ -541,6 +541,23 @@ async function shareStockIns() {
   if (out.length) await putMany(out);
 }
 
+/* pay slips for staff: the owner's device keeps a copy of the printed slip as a "setting", because staff devices never receive pay, cost or
+   expense records. slips: [{from, to, total, lines}], forIds: the logins that may open it. Runs after a full sync, like shareStockIns.
+   With no login picked, the copies are emptied, so nothing about pay stays on staff devices. */
+async function sharePaySlips(slips, forIds) {
+  if (S.member?.role !== "owner") return;
+  const same = (a, b) => JSON.stringify(canon({...a, at: ""})) === JSON.stringify(canon({...b, at: ""})), out = [];
+  const save = (id, data) => { const cur = get(id); if (!cur || !same(cur.data, data)) out.push({kind: "setting", id, data: {...data, at: new Date().toISOString()}}); };
+  const kept = list("setting").filter(r => r.data.type === "payslip");
+  if (!forIds.length) for (const r of kept) save(r.id, {type: "payslip", from: r.data.from, to: r.data.to, total: 0, lines: [], for: []});
+  else {
+    for (const s of slips) save(await uuidFrom("payslip:" + s.from), {type: "payslip", ...s, for: forIds});
+    // older slips keep their content but follow who may open them
+    for (const r of kept) if (!slips.some(s => s.from === r.data.from)) save(r.id, {...r.data, for: forIds});
+  }
+  if (out.length) await putMany(out);
+}
+
 /* report for a date range [from, to] inclusive (YYYY-MM-DD) */
 function report(from, to) {
   const d = derive(); const inR = x => (!from || x >= from) && (!to || x <= to);
@@ -641,11 +658,11 @@ function commission() {
     if (k !== "K" && st.items[it.pid] != null) return {k, pct: +st.items[it.pid], own: true};
     return isThin(st, k, price, cost) ? {k, pct: Math.min(THIN_RATE, typeRate(st, k)), thin: true} : {k, pct: typeRate(st, k)};
   };
-  return {steps, stepAt, typeOf, typeRate, ruleOf, dayOff: saved.dayOff ?? DAY_OFF, name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0};
+  return {steps, stepAt, typeOf, typeRate, ruleOf, dayOff: saved.dayOff ?? DAY_OFF, showTo: saved.showTo || [], name: saved.name || "", daily: saved.daily == null ? DAILY_PAY : +saved.daily || 0};
 }
 async function saveCommission(change) {
-  const id = await uuidFrom("staff-commission"), {daily, name, steps, dayOff} = {...(get(id)?.data || {}), ...change};
-  return put("cash", {type: "staffcomm", ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), ...(steps ? {steps} : {}), ...(dayOff == null ? {} : {dayOff}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
+  const id = await uuidFrom("staff-commission"), {daily, name, steps, dayOff, showTo} = {...(get(id)?.data || {}), ...change};
+  return put("cash", {type: "staffcomm", ...(daily == null ? {} : {daily}), ...(name ? {name} : {}), ...(steps ? {steps} : {}), ...(dayOff == null ? {} : {dayOff}), ...(showTo ? {showTo} : {}), amount: 0, acct: "Cash", date: today(), at: new Date().toISOString()}, id);
 }
 /* the day each sale became fully paid ("" = still owed). Utang payments clear a customer's oldest sales first, same as the utang list */
 function paidDates(d) {
@@ -839,6 +856,6 @@ function backup() {
     records: [...S.recs.values()].filter(r => !r.deleted).map(r => ({id: r.id, kind: r.kind, data: r.data}))}, null, 1);
 }
 
-window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
+window.PJ = {S, idb, supabaseApi, loadLocal, get, list, put, putMany, remove, syncNow, limited, isStore, deviceRecId, kick, pendingCount, onChange, derive, shareStockIns, sharePaySlips, report, profit, commission, saveCommission, payDays, savePayDays, staffComm, attendance, staffPay, periodsIn, implicit, implicitStep, implicitOf, saveImplicit, balanceSheet, cashFlow, period, landed,
   importOld, backup, uuid, uuidFrom, today, refusedList, REFUSED_KEY, r2, custKey, CONSIGN_CUT, consignShare, paidRatio, SETTINGS_ID, DEFAULT_SETTINGS, ACCTS, OWNER_CASH, MONEY, CASH_TYPES, EXCHANGE};
 })();

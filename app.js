@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "4.6.0";
+const VERSION = "4.7.0";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -175,6 +175,7 @@ async function boot() {
   let okAt = S.sync.last, wasStore = PJ.isStore();
   PJ.onChange(() => {
     if (S.sync.last !== okAt) { okAt = S.sync.last; if (okAt) { U.offline = false; U.needSignIn = false; if (!U.meChecked) refreshMe(); warmFonts(); warmPhotos(); PJ.shareStockIns().catch(() => {}); } }
+    if (S.sync.last) slipsSoon();
     if (S.user && PJ.isStore() !== wasStore) { wasStore = !wasStore; toast(wasStore ? "Store device is on" : "Store device is off"); if (wasStore) keepStorage(); }
     if (booted) scheduleRender();
   });
@@ -428,6 +429,7 @@ function screen(D) {
   if (U.sub === "profit") return profitScreen(D);
   if (U.sub === "accounts") return U.stmt ? statementScreen(D) : accountsScreen(D);
   if (U.sub === "staffcomm") return staffCommScreen(D);
+  if (U.sub === "mypay") return myPayScreen();
   if (U.sub === "attendance") return attendanceScreen(D);
   if (U.sub === "tags") return tagsScreen(D);
   if (U.tab === "sell") return sellScreen(D);
@@ -1377,7 +1379,7 @@ function moreScreen(D) {
       own && item("purchases", "truck", "Stock in history", `${D.purchases.filter(p => p.status === "received").length} deliveries · cost per batch (FIFO)`),
       own && item("consign", "hand", "Consignment", D.consignors.length ? `${peso(D.consignDue)} owed for other people's items` : "Other people's items you sell")])}
     ${own ? group("Money", [item("cash", "wallet", "Money", `${peso(D.cashTotal)} on hand · ${peso(mExp)} spent this month`), item("accounts", "receipt", "Accounting report", "Balance sheet, income statement, cash flow, PDF"), item("profit", "receipt", "Profit report", "Cost, profit and commission every 15 days"), act("collect", "hand", "Collect cash", "Take cash from the drawer, leave some for change"), act("count-cash", "receipt", "Count cash", "Check the drawer against the app")])
-      : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it")])}
+      : group("Money", [act("count-cash", "wallet", "Count cash", "Type what's in the drawer; the owner sees it"), mySlips().length && item("mypay", "receipt", "My pay", "Days, commission and pay slip")])}
     ${own ? group("Shop", [item("team", "users", "Team", "Approve staff, remove access"), item("staffcomm", "receipt", "Staff pay", "Daily salary and commission every 15 days"), item("attendance", "home", "Attendance", "Days and hours every 15 days"), item("settings", "gear", "Settings", "Name, staff permissions, receipt"),
       `<button class="li" data-act="devices"><span class="thumb">${ic("sync")}</span><span class="grow"><span class="t" style="display:block">Store devices</span><span class="s">${storeDevices().filter(r => r.data.store).map(r => esc(r.data.name)).join(", ") || "Pick a device that works on weak wifi"}</span></span>${ic("chev")}</button>`,
       `<button class="li" data-act="backup"><span class="thumb">${ic("download")}</span><span class="grow"><span class="t" style="display:block">Download a backup</span><span class="s">A copy of all shop data as a file</span></span></button>`]) : ""}</div>
@@ -2212,6 +2214,7 @@ function staffCommScreen() {
   const k = U.prK || 0, h = PJ.period(today(), k), {C, r, days, worked, salary, total, paid, paidSum, owed} = staffPay(h), D = PJ.derive();
   const st = C.stepAt(h.to), noCost = st.on !== "profit" ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length;
   const mine = D.sales.filter(s => s.byId === S.user.id && s.date >= h.from && s.date <= h.to);
+  const logins = [...new Map(D.allSales.filter(s => s.byId && s.byId !== S.user.id).sort((a, b) => (a.at || "").localeCompare(b.at || "")).map(s => [s.byId, s.by || "Staff"]))];
   return `${subHead("Staff pay", `<button class="btn" data-act="share-comm">${ic("share")} Share</button>`)}
     ${halfNav(h, k, "prk")}
     <section class="hero"><div class="eyebrow">Total pay</div><div class="big">${peso(total)}</div>
@@ -2225,6 +2228,9 @@ function staffCommScreen() {
     <section class="card"><div class="section-h"><h2>Commission</h2><button class="link" data-act="comm-rates">Change rates</button></div>
       <div class="list">${r.groups.map(g => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block">${g.k === "S" ? `Share of profit · ${st.pct}%` : `${esc(commName(g.k))} · ${g.pct}%`}</span><span class="s">${peso(g.sales)} sold</span></span><span class="amt">${peso(g.comm)}</span></div>`).join("") || `<p class="note" style="margin:0">No commission sales in these days yet.</p>`}</div>
       ${r.people.length > 1 ? `<p class="note" style="margin:10px 0 0">By account: ${r.people.map(p => `${esc(p.by)} ${peso(p.comm)}`).join(", ")}.</p>` : ""}</section>
+    ${logins.length ? `<section class="card"><div class="section-h"><h2>Staff can see their pay</h2></div>
+      <div class="seg">${logins.map(([id, by]) => `<button class="chip" data-showpay="${esc(id)}" aria-pressed="${C.showTo.includes(id)}">${esc(by)}</button>`).join("")}</div>
+      <p class="note" style="margin:10px 0 0">Tap the login of the person this pay is for. They get My pay under More, where they can check and print this same pay slip. It never shows cost or profit. Check the days first. It updates while this app is open on your device.</p></section>` : ""}
     ${mine.length ? `<section class="card"><div class="section-h"><h2>Sales you entered</h2></div><p class="note" style="margin:0 0 4px">These don't earn commission unless you add them, for example when staff made the sale and you typed it in.</p>
       <div class="list">${mine.map(s => `<div class="li" style="padding:8px 2px"><span class="grow"><span class="t" style="display:block;font-size:14px">${esc((s.items || []).map(i => (i.qty > 1 ? i.qty + "× " : "") + i.name).join(", "))}</span><span class="s">${fdate(s.date)} · ${peso(s.total)}</span></span><button class="chip" data-commsale="${s.id}" aria-pressed="${!!s.commStaff}">${s.commStaff ? "Added" : "Add"}</button></div>`).join("")}</div></section>` : ""}
     ${r.waiting > 0 ? `<p class="note" style="margin:0"><b class="warn">Waiting:</b> ${peso(r.waiting)} more commission once ${peso(r.waitingSales)} of utang sales is fully paid.</p>` : ""}
@@ -2277,6 +2283,32 @@ function paySlipLines(h, name) {
   for (const e of paid) L.push({k: "lr", l: `Paid ${dm(e.at ? today(new Date(e.at)) : e.date)} (${e.method === PJ.OWNER_CASH ? "Cash" : ACCT_SHORT(e.method)})`, r: peso(e.amount)});
   L.push({k: "rule"}, {k: "text", text: "I received this pay."}, {k: "gap"}, {k: "gap"}, {k: "gap"}, {k: "lr", l: "Signature", r: "________________"}, {k: "gap"}, {k: "gap"}, {k: "lr", l: "Date", r: "________________"});
   return L;
+}
+/* the staff copy: the same lines as the printed slip, for the last three periods, only for the logins the owner picked */
+async function shareSlips() {
+  if (!isOwner()) return;
+  const C = PJ.commission(), D = PJ.derive(); if (!D.day1) return;
+  const slips = PJ.periodsIn(D.day1, today()).slice(-3).map(h => ({from: h.from, to: h.to, total: staffPay(h).total, lines: paySlipLines(h, C.name)}));
+  await PJ.sharePaySlips(slips, C.showTo);
+}
+// after any change (a sale that came in, a day, a rate, a payment), once things settle; it writes only when the slip is different
+let slipT = 0;
+function slipsSoon() { if (!isOwner() || !PJ.commission().showTo.length) return; clearTimeout(slipT); slipT = setTimeout(() => shareSlips().catch(() => {}), 1500); }
+async function toggleShowPay(id) {
+  const on = PJ.commission().showTo, next = on.includes(id) ? on.filter(x => x !== id) : [...on, id];
+  await PJ.saveCommission({showTo: next}); await shareSlips(); toast(next.includes(id) ? "They can see their pay now" : "Hidden from this login");
+}
+const mySlips = () => PJ.list("setting").map(r => r.data).filter(x => x.type === "payslip" && (x.for || []).includes(S.user.id)).sort((a, b) => b.from.localeCompare(a.from));
+const mySlip = () => { const all = mySlips(); return all[Math.min(U.myPayK || 0, all.length - 1)]; };
+function myPayScreen() {
+  const all = mySlips(), s = mySlip();
+  if (!s) return `${subHead("My pay")}<div class="empty">No pay to show yet.</div>`;
+  return `${subHead("My pay")}
+    ${all.length > 1 ? `<div class="seg">${all.map((x, i) => `<button class="chip" data-mypay="${i}" aria-pressed="${x === s}">${halfLabel(x)}</button>`).join("")}</div>` : ""}
+    <section class="hero"><div class="eyebrow">Total pay, ${halfLabel(s)}</div><div class="big">${peso(s.total)}</div><div class="muted" style="font-size:13px">${s.to >= today() ? "So far. " : ""}Updated ${when(s.at)}</div></section>
+    <div class="btns"><button class="btn" data-act="mypay-send">${ic("share")} Send</button><button class="btn primary" data-act="mypay-print">${ic("printer")} Print</button></div>
+    <div style="background:#fff;border-radius:var(--r-s);padding:10px;text-align:center"><img alt="Pay slip" style="width:100%;max-width:300px;height:auto;display:inline-block" src="${PJPrint.drawReceipt(s.lines, prnCfg().rcPaper).toDataURL("image/png")}"></div>
+    <p class="note" style="margin:0">A sale you just made shows here after the owner opens the app. If a day or a sale looks wrong, tell the owner.</p>`;
 }
 function paySlipSheet() {
   const h = PJ.period(today(), U.prK || 0), C = PJ.commission(), {r, paid} = staffPay(h), me = S.member.name || S.member.email;
@@ -2669,6 +2701,10 @@ function bind(D) {
   $$("[data-payday]").forEach(b => b.onclick = () => tapPayDay(b.dataset.payday, +b.dataset.v));
   $$("[data-act=share-comm]").forEach(b => b.onclick = shareComm);
   $$("[data-act=comm-rates]").forEach(b => b.onclick = commRatesSheet);
+  $$("[data-showpay]").forEach(b => b.onclick = () => toggleShowPay(b.dataset.showpay));
+  $$("[data-mypay]").forEach(b => b.onclick = () => { U.myPayK = +b.dataset.mypay; render(); });
+  $$("[data-act=mypay-print]").forEach(b => b.onclick = () => { const s = mySlip(); printLines(s.lines, `Pay slip ${halfLabel(s)}`); });
+  $$("[data-act=mypay-send]").forEach(b => b.onclick = async () => { const s = mySlip(); try { await PJPrint.receiptImage(s.lines, prnCfg().rcPaper, `Pay slip ${halfLabel(s)}`); } catch (e) { prnError(e); } });
   $$("[data-act=set-rate]").forEach(b => b.onclick = rateSheet);
   $$("[data-act=last-report]").forEach(b => b.onclick = () => { U.prAll = false; U.prK = 1; U.sub = "profit"; render(); });
   $$("[data-act=count-cash]").forEach(b => b.onclick = () => countCashSheet());
