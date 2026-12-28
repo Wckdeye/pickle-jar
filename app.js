@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const PJ = window.PJ, S = PJ.S;
-const VERSION = "4.7.0";
+const VERSION = "4.7.1";
 
 /* ================= helpers ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2213,6 +2213,7 @@ const dayCount = n => `${n} day${n === 1 ? "" : "s"}`;
 function staffCommScreen() {
   const k = U.prK || 0, h = PJ.period(today(), k), {C, r, days, worked, salary, total, paid, paidSum, owed} = staffPay(h), D = PJ.derive();
   const st = C.stepAt(h.to), noCost = st.on !== "profit" ? 0 : D.products.filter(p => +p.price > 0 && !(+p.cost > 0)).length;
+  const cut = C.steps.filter(s => s.after && s.from >= h.from && s.from <= h.to).map(s => s.after).sort().pop();
   const mine = D.sales.filter(s => s.byId === S.user.id && s.date >= h.from && s.date <= h.to);
   const logins = [...new Map(D.allSales.filter(s => s.byId && s.byId !== S.user.id).sort((a, b) => (a.at || "").localeCompare(b.at || "")).map(s => [s.byId, s.by || "Staff"]))];
   return `${subHead("Staff pay", `<button class="btn" data-act="share-comm">${ic("share")} Share</button>`)}
@@ -2236,6 +2237,7 @@ function staffCommScreen() {
     ${r.waiting > 0 ? `<p class="note" style="margin:0"><b class="warn">Waiting:</b> ${peso(r.waiting)} more commission once ${peso(r.waitingSales)} of utang sales is fully paid.</p>` : ""}
     ${r.total < 0 ? `<p class="note" style="margin:0"><b class="warn">Check:</b> returns were more than sales, so commission is ₱0 here, not ${peso(r.total)}.</p>` : ""}
     ${noCost ? `<p class="note" style="margin:0"><b class="warn">Check:</b> ${noCost} item${noCost > 1 ? "s have" : " has"} no cost, so ${noCost > 1 ? "they earn" : "it earns"} a percent of the price for now. Add the cost in Stock.</p>` : ""}
+    ${cut ? `<p class="note" style="margin:0"><b>New rates:</b> sales after ${fdate(today(new Date(cut)))}, ${ftime(cut)} use the new rates. Tap Change rates to see them.</p>` : ""}
     <p class="note" style="margin:0">${st.on === "type" ? "Commission is a percent of the price the customer paid, after discounts, by product type, on every sale saved by staff." : `Commission is ${st.pct}% of the profit on each item, rounded to a peso amount, on every sale saved by staff. A discount lowers it by the same percent as the price. Consigned items earn a percent of the price. <b>Don't tell staff the ${st.pct}%:</b> with it they can work out about what you paid. The pay slip shows pesos only.`} Sales you entered count only if you add them. A sale counts on the day it's fully paid, and returns and cancelled sales are taken off. Staff can't see this screen.</p>`;
 }
 function shareComm() {
@@ -2326,7 +2328,8 @@ function paySlipSheet() {
   });
 }
 function commRatesSheet() {
-  const D = PJ.derive(), C = PJ.commission(), h = PJ.period(today(), U.prK || 0), st = C.stepAt(h.to), own = {...st.items};
+  const D = PJ.derive(), C = PJ.commission(), h = PJ.period(today(), U.prK || 0), paid = staffPay(h).paid.length > 0,
+    st = paid ? C.stepAt(today(), new Date().toISOString()) : C.stepAt(h.to), own = {...st.items}; // already paid: a change starts with the next sale
   const items = D.products.filter(p => +p.price > 0).sort((a, b) => (a.category || "").localeCompare(b.category || "") || b.price - a.price || (a.name || "").localeCompare(b.name || ""));
   const names = new Map(); for (const p of items) names.set(p.name, (names.get(p.name) || 0) + 1);
   const label = p => p.name + (names.get(p.name) > 1 ? ` (${[p.brand, p.model].filter(Boolean).join(" ") || peso(p.price)})` : "");
@@ -2347,7 +2350,7 @@ function commRatesSheet() {
     const subs = () => items.forEach((p, i) => { $(`#cr-i${i}`, b).innerHTML = sub(p); const inp = $(`[data-item="${p.id}"]`, b); if (inp) inp.placeholder = rule(p).pct ?? ""; });
     const draw = () => {
       const byType = st.on === "type"; $("#cr-pf", b).hidden = byType; $$("[data-on]", b).forEach(x => x.setAttribute("aria-pressed", x.dataset.on === st.on));
-      $("#cr-n", b).textContent = `${byType ? "When a type's rate would take more than half of your profit on an item, that item earns 1% instead. To give an item its own percent, type it beside the item." : "The peso amounts are rounded so staff can't work out your exact cost. The percents of the price are used only for consigned items and items with no cost."} This starts ${dm(h.from)}, and earlier periods stay as they are.`;
+      $("#cr-n", b).textContent = `${byType ? "When a type's rate would take more than half of your profit on an item, that item earns 1% instead. To give an item its own percent, type it beside the item." : "The peso amounts are rounded so staff can't work out your exact cost. The percents of the price are used only for consigned items and items with no cost."} ${paid ? "This starts with the next sale. Pay you already recorded stays as it is." : `This starts ${dm(h.from)}, and earlier periods stay as they are.`}`;
       $("#cr-l", b).innerHTML = items.map((p, i) => `<div class="li" style="padding:8px 0"><span class="grow"><span class="t" style="display:block">${esc(label(p))}</span><span class="s" id="cr-i${i}"></span></span>${byType ? `<input class="in-text num" data-item="${p.id}" inputmode="decimal" value="${own[p.id] ?? ""}" aria-label="Percent for ${esc(label(p))}" style="width:72px;flex:none">` : ""}</div>`).join("");
       $$("[data-item]", b).forEach(x => x.oninput = () => { const t = x.value.trim(), v = num(t); if (t === "") delete own[x.dataset.item]; else if (pctOk(t, v)) own[x.dataset.item] = v; subs(); });
       subs();
@@ -2359,7 +2362,7 @@ function commRatesSheet() {
       if (st.on === "profit" && !(pt > 0 && pt <= 100)) return bad("Enter a percent of the profit from 1 to 100.");
       for (const x of $$("[data-type]", b)) if (!pctOk(x.value.trim(), num(x.value))) return bad(`Enter a number from 0 to 100 for ${commName(x.dataset.type)}.`);
       for (const x of $$("[data-item]", b)) if (x.value.trim() !== "" && !pctOk(x.value.trim(), num(x.value))) return bad("Enter a number from 0 to 100 for each item, or leave it empty.");
-      $("#cr-e", b).textContent = ""; return {steps: [...C.steps.filter(s => s.from < h.from), {from: h.from, on: st.on, pct: st.pct, rates: st.rates, items: own}]}; };
+      $("#cr-e", b).textContent = ""; return {steps: [...C.steps.filter(s => paid ? s.from <= today() : s.from < h.from), {...(paid ? {from: today(), after: new Date().toISOString()} : {from: h.from}), on: st.on, pct: st.pct, rates: st.rates, items: own}]}; };
     $("#cr-s", b).onclick = async () => { const v = read(); if (!v) return; await PJ.saveCommission(v); closeSheet(); toast("Commission saved"); };
     $("#cr-share", b).onclick = () => { if (!read()) return; const uniq = l => [...new Set(l)].join("\n"), rules = items.map(p => ({p, x: rule(p)}));
       const text = st.on === "profit" ? `Commission per piece\n${uniq(rules.filter(i => i.x.each > 0).map(i => `• ${label(i.p)}: ${peso(i.x.each)}`))}\n\nConsigned items: ${C.typeRate(st, "K")}% of the price`

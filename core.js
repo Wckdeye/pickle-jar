@@ -630,10 +630,11 @@ function profit(from, to) {
 /* ---------- staff commission (owner only) ----------
    Either a percent of what the customer paid, by product type, or a share of each item's profit turned into a rounded peso amount so the
    pay slip never gives away the cost. Kept in one "cash" record because staff devices never receive those, as steps so a change leaves
-   earlier 15-day periods as they were: [{from, on: "type" | "profit", rates: {type: %, "*": other types, K: consigned}, items: {pid: %}, pct: % of profit}] */
-const COMM_TYPES = {Paddles: 4, "Pre-loved": 4, Balls: 5, Accessories: 5, Bags: 2, Shoes: 1, "*": 2, K: 2}, THIN_RATE = 1;
-// Dec 14 to 28 was paid at 20% of profit; product types start with the next 15 days
-const COMM_STEPS = [{from: "2026-12-14", on: "profit"}, {from: "2026-12-29", on: "type"}], COMM_SHARE_PCT = 20;
+   earlier 15-day periods as they were: [{from, on: "type" | "profit", rates: {type: %, "*": other types, K: consigned}, items: {pid: %}, pct: % of profit}].
+   A step with "after" (a time on its first day) leaves that day's earlier sales on the old rates, for a change made after the period was paid. */
+const COMM_TYPES = {Paddles: 3.5, "Pre-loved": 3.5, Balls: 5, Accessories: 5, Bags: 2, Shoes: 1, "*": 2, K: 2}, THIN_RATE = 1;
+// Dec 14 to 28 was paid on Dec 28 at 20% of profit; product types start with the first sale after that payment
+const COMM_STEPS = [{from: "2026-12-14", on: "profit"}, {from: "2026-12-28", after: "2026-12-28T08:17:36.176Z", on: "type"}], COMM_SHARE_PCT = 20;
 const DAILY_PAY = 340, DAY_OFF = 5; // DAY_OFF: Friday
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
@@ -647,7 +648,11 @@ const isConsigned = it => !!(it.consign || String(it.pid || "").startsWith("c:")
 function commission() {
   const d = derive(), saved = d.cashEntries.find(c => c.type === "staffcomm") || {}, steps = saved.steps || COMM_STEPS;
   const full = s => ({...s, on: s.on === "profit" ? "profit" : "type", pct: s.pct || COMM_SHARE_PCT, rates: {...COMM_TYPES, ...(s.rates || {})}, items: s.items || {}});
-  const stepAt = on => { const o = [...steps].sort((a, b) => b.from.localeCompare(a.from)); return full(o.find(s => s.from <= on) || o[o.length - 1] || COMM_STEPS[0]); };
+  // on: the day a sale counts; at: when it was made. Without "at", a step that starts partway through that day doesn't apply yet.
+  const stepAt = (on, at) => {
+    const o = [...steps].sort((a, b) => b.from.localeCompare(a.from) || (b.after || "").localeCompare(a.after || ""));
+    return full(o.find(s => s.from < on || (s.from === on && (!s.after || Date.parse(at || "") > Date.parse(s.after)))) || o[o.length - 1] || COMM_STEPS[0]);
+  };
   const typeOf = it => isConsigned(it) ? "K" : d.P.get(it.pid)?.category || "Other";
   const typeRate = (st, k) => st.rates[k] ?? st.rates["*"];
   // an item where the type's rate would take more than half of the profit earns THIN_RATE, unless the owner set its own rate
@@ -687,7 +692,7 @@ function staffComm(from, to) {
   const r = {groups: new Map(), people: new Map(), sales: 0, total: 0, waiting: 0, waitingSales: 0, lines: []};
   // on: the day the sale counts, which picks the rule. A discount lowers the commission by the same percent as the price.
   const lineOf = (s, it, qty, on) => {
-    const ratio = paidRatio(s, it), sales = r2(qty * it.price * ratio), {k, pct, each} = C.ruleOf(C.stepAt(on), it);
+    const ratio = paidRatio(s, it), sales = r2(qty * it.price * ratio), {k, pct, each} = C.ruleOf(C.stepAt(on, s.at), it);
     return {k, pct, sales, name: it.name + (it.v ? ` (${it.v})` : ""), qty, comm: k === "S" ? r2(each * qty * ratio) : r2(sales * pct / 100)};
   };
   const count = (s, l, sign, date) => {
