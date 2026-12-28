@@ -632,7 +632,8 @@ function profit(from, to) {
    pay slip never gives away the cost. Kept in one "cash" record because staff devices never receive those, as steps so a change leaves
    earlier 15-day periods as they were: [{from, on: "type" | "profit", rates: {type: %, "*": other types, K: consigned}, items: {pid: %}, pct: % of profit}] */
 const COMM_TYPES = {Paddles: 4, "Pre-loved": 4, Balls: 5, Accessories: 5, Bags: 2, Shoes: 1, "*": 2, K: 2}, THIN_RATE = 1;
-const COMM_STEPS = [{from: "2026-12-14", on: "type"}], COMM_SHARE_PCT = 20;
+// Dec 14 to 28 was paid at 20% of profit; product types start with the next 15 days
+const COMM_STEPS = [{from: "2026-12-14", on: "profit"}, {from: "2026-12-29", on: "type"}], COMM_SHARE_PCT = 20;
 const DAILY_PAY = 340, DAY_OFF = 5; // DAY_OFF: Friday
 // days worked, one owner-only record per 15 days: {days: {"YYYY-MM-DD": 1 | 0.5 | 0}}. Only the days the owner tapped are in it.
 const payDays = from => derive().cashEntries.find(c => c.type === "paydays" && c.from === from)?.days || {};
